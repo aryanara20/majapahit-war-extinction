@@ -1,0 +1,12 @@
+import { chromium } from 'playwright';
+const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox'] });
+const p = await b.newPage({ viewport: { width: 1100, height: 640 } });
+const errs = []; p.on('pageerror', e => errs.push(e.message));
+await p.goto('file:///home/user/majapahit-war-extinction/greybox-babak-1.html');
+await p.waitForTimeout(1000);
+await p.evaluate(() => { const g = window.__game; document.getElementById('titleScreen').classList.remove('on'); g.finalEnd = true; g.showEnd(true); });
+await p.waitForTimeout(600);
+await p.screenshot({ path: 'shots/t-end-final.png' });
+console.log('title:', await p.evaluate(() => document.getElementById('endTitle').textContent));
+console.log('errors:', errs.length ? errs : 'tidak ada');
+await b.close();

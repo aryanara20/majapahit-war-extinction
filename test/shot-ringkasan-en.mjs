@@ -1,0 +1,24 @@
+import { chromium } from 'playwright';
+const errs = [];
+const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox'] });
+const p = await b.newPage({ viewport: { width: 1100, height: 640 } });
+p.on('pageerror', e => errs.push('PE: ' + e.message));
+p.on('console', m => { if (m.type() === 'error') errs.push('CE: ' + m.text()); });
+await p.goto('file:///home/user/majapahit-war-extinction/greybox-babak-1.html');
+await p.waitForTimeout(1000);
+await p.evaluate(() => { window.__game.langSet ? window.__game.langSet('EN') : null; });
+await p.evaluate(() => {
+  const g = window.__game;
+  g.appoint = { patih: 'nambi', senopati: 'sora' };
+  g.plan = 'pejarakan';
+  g.guardPosts = ['gerbang', 'pasar', 'pendopo'];
+  g.kartaPicks = { labor: { kanal: 2, benteng: 1 }, tax: 'sedang' };
+  g.protokolPick = 'diri'; g.suratPick = 'barat'; g.arsipPick = 'silsilah';
+  g.mode = 'pause';
+  g.ringkasan.show('EN');
+});
+await p.waitForTimeout(700);
+await p.screenshot({ path: 'shots/v-ringkasan-en.png' });
+console.log('rows EN:', await p.evaluate(() => [...document.querySelectorAll('#ringkasan .rrow')].map(r => r.textContent.replace(/\\s+/g,' ').trim())));
+console.log('errors:', errs.length ? errs : 'tidak ada');
+await b.close();

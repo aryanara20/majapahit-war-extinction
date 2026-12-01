@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><title>Lembar sprite — semua pose</title>
+<style>
+ body{margin:0;background:#241f28;color:#cbbfae;font:12px/1.5 ui-monospace,monospace;padding:16px}
+ h2{font-size:13px;letter-spacing:2px;color:#d9a227;margin:18px 0 6px}
+ .row{display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end}
+ canvas{image-rendering:pixelated;background:#2e2833;border-radius:3px}
+ figure{margin:0;text-align:center}figcaption{font-size:10px;color:#8d8073;margin-top:2px}
+</style>
+<div id="out"></div>
+<script type="module">
+import { paintFrame, paintRiderFrame, KITS, RIDER_W, RIDER_H } from '../src/sprites.js';
+const POSES = ['idle','idle2','walkA','walkB','windup','swing','follow','block','hit'];
+const S = 4, out = document.getElementById('out');
+for (const type of ['player','soldier','archer','boss','yuan','yuanboss','rebel','ranggalawe']) {
+  const h = document.createElement('h2'); h.textContent = type.toUpperCase(); out.appendChild(h);
+  const row = document.createElement('div'); row.className = 'row';
+  for (const pose of POSES) {
+    const fig = document.createElement('figure');
+    const c = document.createElement('canvas'); c.width = 36*S; c.height = 48*S;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+    g.drawImage(paintFrame(KITS[type], type, pose), 0, 0, 36*S, 48*S);
+    const cap = document.createElement('figcaption'); cap.textContent = pose;
+    fig.append(c, cap); row.appendChild(fig);
+  }
+  out.appendChild(row);
+}
+// kuda
+{
+  const h = document.createElement('h2'); h.textContent = 'HORSE (KUDA + PENUNGGANG)'; out.appendChild(h);
+  const row = document.createElement('div'); row.className = 'row';
+  for (const pose of POSES) {
+    const fig = document.createElement('figure');
+    const c = document.createElement('canvas'); c.width = RIDER_W*S; c.height = RIDER_H*S;
+    const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+    g.drawImage(paintRiderFrame(KITS.horseman, pose), 0, 0, RIDER_W*S, RIDER_H*S);
+    const cap = document.createElement('figcaption'); cap.textContent = pose;
+    fig.append(c, cap); row.appendChild(fig);
+  }
+  out.appendChild(row);
+}
+</script>

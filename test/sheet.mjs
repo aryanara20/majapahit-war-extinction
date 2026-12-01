@@ -1,0 +1,34 @@
+import { chromium } from 'playwright';
+const errs = [];
+const b = await chromium.launch({ args: ['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--no-sandbox'] });
+const p = await b.newPage({ viewport: { width: 1120, height: 760 } });
+p.on('pageerror', e => errs.push('PE: ' + e.message));
+await p.goto('file:///home/user/majapahit-war-extinction/greybox-babak-1.html');
+await p.waitForTimeout(900);
+const types = ['player','soldier','archer','yuan','ranggalawe','sadeng','penjaring','ksadeng','bayaran','kota','terakhir','komandan','sunda','pembakar'];
+const info = await p.evaluate((types) => {
+  const { paintFrame, KITS } = window.__sprites;
+  const S = 7, COLS = 7, CW = 36 * S, CH = 48 * S;
+  document.querySelectorAll('#sheet').forEach((e) => e.remove());
+  const sheet = document.createElement('canvas');
+  const rows = Math.ceil(types.length / COLS);
+  sheet.width = COLS * CW; sheet.height = rows * CH;
+  sheet.id = 'sheet';
+  sheet.style.cssText = 'position:fixed;left:0;top:0;z-index:9999;background:linear-gradient(#3a2a1e,#171009);image-rendering:pixelated';
+  document.body.appendChild(sheet);
+  const ctx = sheet.getContext('2d');
+  ctx.imageSmoothingEnabled = false;
+  types.forEach((t, i) => {
+    const c = paintFrame(KITS[t] || KITS.soldier, t, 'idle');
+    const x = (i % COLS) * CW, y = Math.floor(i / COLS) * CH;
+    ctx.drawImage(c, x, y, CW, CH);
+    ctx.fillStyle = '#d9a227';
+    ctx.font = '11px monospace';
+    ctx.fillText(t, x + 6, y + 15);
+  });
+  return sheet.width + 'x' + sheet.height;
+}, types);
+await p.waitForTimeout(500);
+await p.screenshot({ path: 'shots/sheet.png' });
+console.log('sheet', info, 'errors:', errs.length ? errs : 'tidak ada');
+await b.close();

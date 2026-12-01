@@ -1,0 +1,27 @@
+{
+  "name": "majapahit-war-extinction",
+  "version": "0.1.0",
+  "description": "Majapahit: War & Extinction — greybox Babak I (arena action)",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build && cp dist/index.html greybox-babak-1.html",
+    "preview": "vite preview"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "dependencies": {
+    "three": "^0.169.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1",
+    "vite": "^5.4.21",
+    "vite-plugin-singlefile": "^2.3.4"
+  },
+  "private": true,
+  "type": "module"
+}

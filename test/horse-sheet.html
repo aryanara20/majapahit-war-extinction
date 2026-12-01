@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>Kuda</title>
+<style>
+ body{margin:0;background:#241f28;color:#cbbfae;font:12px/1.5 ui-monospace,monospace;padding:16px}
+ canvas{image-rendering:pixelated;background:#4a5a34;image-rendering:pixelated;border-radius:3px;margin:4px}
+</style>
+<div id="out"></div>
+<script type="module">
+import { paintRiderFrame, KITS, RIDER_W, RIDER_H } from '../src/sprites.js';
+const POSES = ['idle','walkA','walkB','windup','swing','follow','hit'];
+const S = 8, out = document.getElementById('out');
+for (const pose of POSES) {
+  const c = document.createElement('canvas'); c.width = RIDER_W*S; c.height = RIDER_H*S;
+  const g = c.getContext('2d'); g.imageSmoothingEnabled = false;
+  g.drawImage(paintRiderFrame(KITS.horseman, pose), 0, 0, RIDER_W*S, RIDER_H*S);
+  out.appendChild(c);
+}
+</script>
