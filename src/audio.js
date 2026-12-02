@@ -14,27 +14,42 @@ const AMB = {
   bubat:     { cut: 900, gain: 0.052, note: 'drone' },
   paregreg:  { cut: 780, gain: 0.062, note: 'sea' },
   sirna:     { cut: 640, gain: 0.058, note: 'wind' },
+  hujan:     { cut: 420, gain: 0.060, note: 'rain' },
 };
 // nada gamelan (pendekatan slendro): dipakai satu nada setiap gelombang naik
 const NOTES = [261.6, 293.7, 349.2, 392.0, 440.0, 523.3];
+const MASTER_GAIN = 0.55;
+const MUTE_KEY = 'mwe.muted';
 
 export class Sfx {
   constructor() {
     this.ctx = null;
-    this.muted = false;
+    this.muted = this._loadMuted();
     this.tension = 0;
     this.step = 0;
     this.nextNoteTime = 0;
     this.running = false;
   }
 
+  _loadMuted() {
+    try { return localStorage.getItem(MUTE_KEY) === '1'; } catch (e) { return false; }
+  }
+
   init() {
     if (this.ctx) return;
     const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return;                                  // tanpa WebAudio: permainan tetap jalan tanpa suara
     this.ctx = new C();
     this.master = this.ctx.createGain();
-    this.master.gain.value = 0.55;
+    this.master.gain.value = this.muted ? 0 : MASTER_GAIN;
     this.master.connect(this.ctx.destination);
+
+    // satu buffer derau putih 2 detik, dipakai ulang semua hentakan/desis
+    // (dulu: buffer baru dibuat & diisi sampel demi sampel di setiap pukulan drum)
+    const len = this.ctx.sampleRate * 2;
+    this.noiseBuf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+    const d = this.noiseBuf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
 
     // reverb-ish: short delay feedback untuk rasa ruang hutan
     this.delay = this.ctx.createDelay(0.4);
@@ -48,6 +63,18 @@ export class Sfx {
 
   resume() {
     if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+  }
+
+  /** bisu/nyala: master gain + ambience + simpan preferensi.
+   *  nextNoteTime di-reset saat menyala lagi — kalau tidak, sequencer menjadwalkan
+   *  semua langkah yang "terlewat" sekaligus → letupan drum sesaat. */
+  setMuted(m) {
+    this.muted = !!m;
+    try { localStorage.setItem(MUTE_KEY, this.muted ? '1' : '0'); } catch (e) { /* mode privat */ }
+    if (!this.ctx) return;
+    this.master.gain.setTargetAtTime(this.muted ? 0 : MASTER_GAIN, this.ctx.currentTime, 0.05);
+    if (this.amb) this.amb.g.gain.setTargetAtTime(this.muted ? 0.0001 : (this.ambBase || 0.05), this.ctx.currentTime, 0.3);
+    if (!this.muted) this.nextNoteTime = this.ctx.currentTime + 0.05;
   }
 
   _tone(freq, dur, type = 'sine', gain = 0.5, slideTo = null) {
@@ -69,22 +96,7 @@ export class Sfx {
 
   _noise(dur, freq = 1200, q = 1, gain = 0.4, type = 'bandpass') {
     if (!this.ctx || this.muted) return;
-    const t = this.ctx.currentTime;
-    const len = Math.floor(this.ctx.sampleRate * dur);
-    const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const d = buf.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = this.ctx.createBufferSource();
-    src.buffer = buf;
-    const f = this.ctx.createBiquadFilter();
-    f.type = type;
-    f.frequency.value = freq;
-    f.Q.value = q;
-    const g = this.ctx.createGain();
-    g.gain.setValueAtTime(gain, t);
-    g.gain.exponentialRampToValueAtTime(0.001, t + dur);
-    src.connect(f); f.connect(g); g.connect(this.master); g.connect(this.delay);
-    src.start(t);
+    this._noiseAt(dur, freq, q, gain, this.ctx.currentTime, type);
   }
 
   // ---- ambience prosedural ----
@@ -155,11 +167,18 @@ export class Sfx {
   death() { this._tone(90, 0.7, 'triangle', 0.3, 30); this._noise(0.5, 200, 0.6, 0.3); this.buzz([60, 50, 90]); }
   roar() { this._tone(70, 0.9, 'sawtooth', 0.25, 110); this._noise(0.8, 320, 0.7, 0.22); this.buzz([34, 46, 34]); }
   gong() {
-    [180, 268, 402, 604].forEach((f, i) => setTimeout(() => this._tone(f, 1.5 - i * 0.2, 'sine', 0.16 - i * 0.03), i * 12));
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    [180, 268, 402, 604].forEach((f, i) => this._toneAt(f, 1.5 - i * 0.2, 'sine', 0.16 - i * 0.03, t + i * 0.012));
     this._noise(0.5, 800, 0.4, 0.2);
     this.buzz(22);
   }
-  heartbeat() { this._tone(58, 0.16, 'sine', 0.5, 40); setTimeout(() => this._tone(48, 0.2, 'sine', 0.3, 32), 150); }
+  heartbeat() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    this._toneAt(58, 0.16, 'sine', 0.5, t, 40);
+    this._toneAt(48, 0.2, 'sine', 0.3, t + 0.15, 32);
+  }
 
   // ---- sequencer drum perang ----
   startMusic() {
@@ -179,14 +198,17 @@ export class Sfx {
   }
 
   _scheduler() {
-    if (!this.ctx || this.muted) return;
+    if (!this.ctx) return;
     const tempo = [72, 88, 104, 128][this.tension];
     const stepDur = 60 / tempo / 2;
+    // walau dibisukan, penanda waktu tetap maju — supaya tidak menumpuk saat menyala lagi
     while (this.nextNoteTime < this.ctx.currentTime + 0.12) {
-      this._playStep(this.step, this.nextNoteTime);
+      if (!this.muted) this._playStep(this.step, this.nextNoteTime);
       this.step = (this.step + 1) % 16;
       this.nextNoteTime += stepDur;
     }
+    // setelah lama tidak diputar (tab di latar), jangan kejar waktu yang terlewat
+    if (this.nextNoteTime < this.ctx.currentTime - 0.5) this.nextNoteTime = this.ctx.currentTime + 0.05;
   }
 
   _playStep(s, time) {
@@ -204,6 +226,7 @@ export class Sfx {
   }
 
   _toneAt(freq, dur, type, gain, time, slideTo) {
+    if (!this.ctx || this.muted) return;
     const o = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     o.type = type;
@@ -215,16 +238,16 @@ export class Sfx {
     o.start(time); o.stop(time + dur + 0.02);
   }
   _noiseAt(dur, freq, q, gain, time, type = 'bandpass') {
-    const len = Math.floor(this.ctx.sampleRate * dur);
-    const bw = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const d = bw.getChannelData(0);
-    for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / len);
-    const src = this.ctx.createBufferSource(); src.buffer = bw;
+    if (!this.ctx || !this.noiseBuf) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.noiseBuf;
     const f = this.ctx.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
     const g = this.ctx.createGain();
     g.gain.setValueAtTime(gain, time);
     g.gain.exponentialRampToValueAtTime(0.001, time + dur);
     src.connect(f); f.connect(g); g.connect(this.master);
-    src.start(time);
+    // offset acak: tiap hentakan terdengar sedikit berbeda, tanpa buffer baru
+    const maxOff = Math.max(0, this.noiseBuf.duration - dur - 0.05);
+    src.start(time, Math.random() * maxOff, dur + 0.02);
   }
 }

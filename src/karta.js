@@ -6,33 +6,39 @@ export const PROJECTS = [
   {
     id: 'kanal',
     name: 'KANAL & IRIGASI',
+    nameEn: 'CANALS & IRRIGATION',
     sub: 'air, sawah, dan pasokan',
     desc: 'Kanal mengalirkan air ke sawah dan membawa perbekalan masuk kota. Prajurit yang makan cukup bisa berjalan lebih jauh.',
+    descEn: 'Canals carry water to the fields and bring provisions into the city. A soldier who eats enough marches further.',
     perPoint: 'Pulih +8 darah tiap gelombang (per poin)',
     perPointEn: 'Heal +8 HP every wave (per point)',
   },
   {
     id: 'pasar',
     name: 'PASAR & GUDANG',
+    nameEn: 'MARKET & STOREHOUSES',
     sub: 'dagang, pajak, logistik',
     desc: 'Pasar yang hidup berarti tenaga kerja yang teratur: bekal datang tepat waktu, dan prajuritmu tidak kehabisan napas.',
+    descEn: 'A living market means regular labour: supplies arrive on time, and your troops do not run out of breath.',
     perPoint: 'Tenaga pulih +12% (per poin)',
     perPointEn: 'Stamina regen +12% (per point)',
   },
   {
     id: 'benteng',
     name: 'BENTENG & POS JAGA',
+    nameEn: 'RAMPARTS & WATCHPOSTS',
     sub: 'tembok, gapura, penjaga',
     desc: 'Tembok tidak membunuh siapa pun. Ia hanya membuat musuh datang lebih sedikit di gelombang pertama.',
+    descEn: 'A wall kills no one. It only makes fewer enemies arrive in the first wave.',
     perPoint: 'Gelombang 1: −1 musuh (per poin)',
     perPointEn: 'Wave 1: −1 enemy (per point)',
   },
 ];
 
 export const TAXES = [
-  { id: 'ringan', name: 'PAJAK RINGAN', desc: 'Desa tidak membantu pemberontak. Kas kerajaan tipis: jurus lebih lambat pulih.', effect: 'Gelombang 2: −1 musuh · jeda jurus +2 dtk', effectEn: 'Wave 2: −1 enemy · art cooldown +2s' },
-  { id: 'sedang', name: 'PAJAK SEDANG', desc: 'Seperti biasa. Tidak ada yang berterima kasih, tidak ada yang bangkit.', effect: 'Tanpa efek', effectEn: 'No effect' },
-  { id: 'berat', name: 'PAJAK BERAT', desc: 'Kas penuh: pasukan terlatih dan jurus cepat. Tapi desa yang kelaparan akan membuka pintu untuk musuh.', effect: '+1 musuh tiap gelombang · jeda jurus −3 dtk & pulih +10', effectEn: '+1 enemy each wave · art cooldown −3s & heal +10' },
+  { id: 'ringan', name: 'PAJAK RINGAN', nameEn: 'LIGHT TAX', desc: 'Desa tidak membantu pemberontak. Kas kerajaan tipis: jurus lebih lambat pulih.', descEn: 'The villages do not aid the rebels. The treasury is thin: your art recovers more slowly.', effect: 'Gelombang 2: −1 musuh · jeda jurus +2 dtk', effectEn: 'Wave 2: −1 enemy · art cooldown +2s' },
+  { id: 'sedang', name: 'PAJAK SEDANG', nameEn: 'MODERATE TAX', desc: 'Seperti biasa. Tidak ada yang berterima kasih, tidak ada yang bangkit.', descEn: 'As always. Nobody thanks you, nobody rises up.', effect: 'Tanpa efek', effectEn: 'No effect' },
+  { id: 'berat', name: 'PAJAK BERAT', nameEn: 'HEAVY TAX', desc: 'Kas penuh: pasukan terlatih dan jurus cepat. Tapi desa yang kelaparan akan membuka pintu untuk musuh.', descEn: 'A full treasury: trained troops and a quick art. But a starving village will open its door to the enemy.', effect: '+1 musuh tiap gelombang · jeda jurus −3 dtk & pulih +10', effectEn: '+1 enemy each wave · art cooldown −3s & heal +10' },
 ];
 
 export class Karta {
@@ -96,7 +102,7 @@ export class Karta {
       const el = document.createElement('div');
       el.className = 'ccard';
       el.dataset.project = p.id;
-      el.innerHTML = `<b>${p.name}</b><small>${p.desc}</small><em>${lang === 'ID' ? p.perPoint : p.perPointEn}</em><i class="pts">0</i>`;
+      el.innerHTML = `<b>${lang === 'ID' ? p.name : p.nameEn}</b><small>${lang === 'ID' ? p.desc : p.descEn}</small><em>${lang === 'ID' ? p.perPoint : p.perPointEn}</em><i class="pts">0</i>`;
       el.addEventListener('click', () => {
         if (this.used() >= this.total) return;
         this.labor[p.id] = (this.labor[p.id] || 0) + 1;
@@ -128,7 +134,7 @@ export class Karta {
       const el = document.createElement('div');
       el.className = 'ccard';
       el.dataset.tax = t.id;
-      el.innerHTML = `<b>${t.name}</b><small>${t.desc}</small><em>${lang === 'ID' ? t.effect : t.effectEn}</em>`;
+      el.innerHTML = `<b>${lang === 'ID' ? t.name : t.nameEn}</b><small>${lang === 'ID' ? t.desc : t.descEn}</small><em>${lang === 'ID' ? t.effect : t.effectEn}</em>`;
       el.addEventListener('click', () => {
         tcards.querySelectorAll('.ccard').forEach((x) => x.classList.remove('sel'));
         el.classList.add('sel');

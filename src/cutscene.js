@@ -1,6 +1,7 @@
 // src/cutscene.js — cutscene antar babak: banner chapter, kamera sinematik, narasi
 // Semua langkah ditulis sebagai data agar mudah disusun per babak.
 import * as THREE from 'three';
+import { RUN_ABORTED } from './runabort.js';
 
 export class Cutscene {
   constructor(game) {
@@ -11,6 +12,7 @@ export class Cutscene {
       textWrap: document.getElementById('cutTextWrap'),
       speaker: document.getElementById('cutSpeaker'),
       text: document.getElementById('cutText'),
+      skip: document.getElementById('cutSkip'),
       banner: document.getElementById('chapterBanner'),
       cbNum: document.getElementById('cbNum'),
       cbTitle: document.getElementById('cbTitle'),
@@ -18,8 +20,10 @@ export class Cutscene {
       cbNote: document.getElementById('cbNote'),
     };
     this.cam = null;      // { from, to, look, t, dur }
-    this.fast = false;
-    this.abort = false;
+    this.fast = false;    // mode teater: semua jeda dipotong
+    this.abort = false;   // hentikan loop setelah langkah ini
+    this.cancelled = false; // alur permainan dibatalkan → play() melempar RUN_ABORTED
+    this.skipStep = false;  // pemain menekan SPASI/klik: potong hanya langkah yang aktif
     this.active = false;
   }
 
@@ -37,7 +41,11 @@ export class Cutscene {
       if (this.abort) break;
       await this.step(step);
     }
+    const wasCancelled = this.cancelled;
     this.abort = false;
+    this.cancelled = false;
+    this.skipStep = false;
+    if (this._fastByCancel) { this.fast = false; this._fastByCancel = false; }  // fast milik teater, bukan kita
     this.hideText();
     this.el.fade.style.opacity = '0';
     this.g.cutsceneActive = false;
@@ -46,6 +54,22 @@ export class Cutscene {
     this.show(false);
     this.hideRing(true);
     this.active = false;
+    if (wasCancelled) throw RUN_ABORTED;
+  }
+
+  /** Batalkan cutscene karena alur permainan dibatalkan (retry / keluar ke menu). */
+  cancel() {
+    if (!this.active) return;
+    this.cancelled = true;
+    this.abort = true;
+    if (!this.fast) { this.fast = true; this._fastByCancel = true; }
+    this.skipStep = true;
+  }
+
+  /** Pemain meminta lewati langkah aktif: selesaikan ketikan atau potong jeda tahan. */
+  skip() {
+    if (!this.active || this.fast) return;
+    this.skipStep = true;
   }
 
   hideRing(on) {
@@ -105,9 +129,11 @@ export class Cutscene {
       this.el.speaker.textContent = s.line ? s.line.who : '';
       this.el.text.className = isNarr ? 'narr' : '';
       this.el.textWrap.classList.add('on');
+      if (this.el.skip) this.el.skip.classList.add('on');
       await this.type((s.line ? s.line.text : s.narration), s.cps || 42);
       await this.wait((s.hold || 1.5) * 1000);
       this.el.textWrap.classList.remove('on');
+      if (this.el.skip) this.el.skip.classList.remove('on');
       await this.wait(320);
       return;
     }
@@ -116,11 +142,18 @@ export class Cutscene {
   }
 
   type(text, cps = 42) {
-    if (this.fast) { this.el.text.textContent = text; return Promise.resolve(); }
+    if (this.fast || this.skipStep) { this.skipStep = false; this.el.text.textContent = text; return Promise.resolve(); }
     return new Promise((res) => {
       let i = 0;
       this.el.text.textContent = '';
       const iv = setInterval(() => {
+        if (this.fast || this.skipStep) {          // lewati: tampilkan seluruh baris sekaligus
+          this.skipStep = false;
+          clearInterval(iv);
+          this.el.text.textContent = text;
+          res();
+          return;
+        }
         i += 2;
         this.el.text.textContent = text.slice(0, i);
         if (i >= text.length) { clearInterval(iv); res(); }
@@ -130,17 +163,26 @@ export class Cutscene {
 
   hideText() {
     this.el.textWrap.classList.remove('on');
+    if (this.el.skip) this.el.skip.classList.remove('on');
   }
 
   // fast = true → semua jeda dipotong (dipakai tombol LEWATI di mode teater).
-  // Jeda dicek tiap 60 ms supaya tombol LEWATI langsung bereaksi, bukan menunggu
-  // banner 3 detik selesai dulu.
+  // Jeda dicek tiap 60 ms supaya tombol LEWATI / SPASI langsung bereaksi, bukan menunggu
+  // banner 3 detik selesai dulu. Saat permainan dijeda, jeda ikut berhenti.
   wait(ms) {
     if (this.fast) return Promise.resolve();
     return new Promise((res) => {
-      const start = performance.now();
+      let remaining = ms;
+      let last = performance.now();
       const tick = () => {
-        if (this.fast || performance.now() - start >= ms) { res(); return; }
+        const now = performance.now();
+        if (!this.g.paused) remaining -= now - last;
+        last = now;
+        if (this.fast || this.skipStep || remaining <= 0) {
+          this.skipStep = false;
+          res();
+          return;
+        }
         setTimeout(tick, 60);
       };
       tick();

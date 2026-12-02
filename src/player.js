@@ -185,7 +185,10 @@ export class Player {
     }
   }
 
-  /** musuh terdekat; kalau `current` diisi, pilih musuh terdekat BERIKUTNYA (untuk Tab) */
+  /**
+   * Musuh terdekat. Bila `current` diisi (Tab), pilih musuh terdekat BERIKUTNYA —
+   * yaitu yang terdekat di antara semua musuh lain; kalau tidak ada lainnya, tetap current.
+   */
   pickTarget(enemies, current = null) {
     const list = enemies.filter((e) => e.alive && e !== current);
     if (!list.length) return current && current.alive ? current : null;
@@ -193,10 +196,6 @@ export class Player {
     for (const e of list) {
       const d = e.pos.distanceToSquared(this.pos);
       if (d < bestD) { bestD = d; best = e; }
-    }
-    if (current && current.alive) {
-      // kalau yang sekarang lebih dekat, tetap pilih dia (Tab tidak berpindah sia-sia)
-      return best;
     }
     return best;
   }

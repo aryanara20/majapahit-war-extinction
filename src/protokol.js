@@ -106,7 +106,7 @@ export class Protokol {
       const on = el.dataset.choice === this.choice;
       el.classList.toggle('sel', on);
       const pts = el.querySelector('.pts');
-      if (pts) pts.textContent = on ? '● DIPILIH' : '';
+      if (pts) pts.textContent = on ? (this.lang === 'ID' ? '● DIPILIH' : '● CHOSEN') : '';
     });
     this.btn.disabled = !this.choice;
     this.btn.textContent = this.choice ? this.t('btn') : this.t('need');

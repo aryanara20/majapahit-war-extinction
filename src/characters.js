@@ -14,6 +14,11 @@ const SPRITE_W = SPRITE_H * SPRITE_ASPECT;   // lebarnya mengikuti rasio kanvas
 let CAMERA = null;
 export function setCamera(cam) { CAMERA = cam; }
 
+/** semua jenis musuh yang dianggap bos (diskalakan lebih besar, punya fase 2) — dipakai Enemy juga */
+export const BOSS_TYPES = new Set([
+  'boss', 'yuanboss', 'ranggalawe', 'nambi', 'kuti', 'ksadeng', 'tandang', 'komandan', 'terakhir',
+]);
+
 // bayangan bulat di bawah kaki (tanpa tekstur gambar)
 let shadowTex = null;
 function getShadowTex() {
@@ -28,6 +33,23 @@ function getShadowTex() {
   g.fillRect(0, 0, 32, 32);
   shadowTex = new THREE.CanvasTexture(c);
   return shadowTex;
+}
+
+// Geometri bidang dibagi antar karakter (ukurannya hanya beberapa varian).
+// Material tetap per karakter karena warnanya dianimasikan (kilat kena pukul, fase 2 bos).
+const geoCache = new Map();
+function planeGeo(w, h) {
+  const key = `${w.toFixed(3)}x${h.toFixed(3)}`;
+  let g = geoCache.get(key);
+  if (!g) { g = new THREE.PlaneGeometry(w, h); geoCache.set(key, g); }
+  return g;
+}
+
+/** Buang sumber daya GPU milik satu karakter (material; geometri dibagi, tetap hidup). */
+export function disposeFighter(f) {
+  if (!f) return;
+  if (f.material) f.material.dispose();
+  if (f.shadow && f.shadow.material) f.shadow.material.dispose();
 }
 
 /**
@@ -50,20 +72,20 @@ export function buildFighter(type) {
   const isHorse = type === 'horse';
   const w = isHorse ? SPRITE_H * (RIDER_W / RIDER_H) : SPRITE_W;
   const h = isHorse ? SPRITE_H : SPRITE_H;
-  const sprite = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  const sprite = new THREE.Mesh(planeGeo(w, h), mat);
   sprite.position.y = h / 2 - 0.04;
   sprite.renderOrder = 2;
   body.add(sprite);
 
   const shadow = new THREE.Mesh(
-    new THREE.PlaneGeometry(type === 'horse' ? 1.9 : 1.15, type === 'horse' ? 0.72 : 0.55),
+    planeGeo(type === 'horse' ? 1.9 : 1.15, type === 'horse' ? 0.72 : 0.55),
     new THREE.MeshBasicMaterial({ map: getShadowTex(), transparent: true, depthWrite: false, toneMapped: false })
   );
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = 0.02;
   root.add(shadow);
 
-  const isBoss = type === 'boss' || type === 'yuanboss' || type === 'ranggalawe';
+  const isBoss = BOSS_TYPES.has(type);     // sebelumnya hanya 3 bos pertama yang diperbesar
   if (isBoss) {
     root.scale.setScalar(1.22);
   } else if (type === 'horse') {

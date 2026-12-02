@@ -105,7 +105,7 @@ export class Arsip {
       const on = el.dataset.arsip === this.choice;
       el.classList.toggle('sel', on);
       const pts = el.querySelector('.pts');
-      if (pts) pts.textContent = on ? '● DIBAWA' : '';
+      if (pts) pts.textContent = on ? (this.lang === 'ID' ? '● DIBAWA' : '● CARRIED') : '';
     });
     this.btn.disabled = !this.choice;
     this.btn.textContent = this.choice ? this.t('btn') : this.t('need');

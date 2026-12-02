@@ -1,4 +1,4 @@
-// src/game.js — alur arena: dialog → gelombang → duel, dua arena (Hutan Tarik & Gerbang Kediri)
+// src/game.js — alur arena: dialog → gelombang → duel, sebelas arena + selingan NG+
 import * as THREE from 'three';
 import { buildArena } from './world.js';
 import { Player } from './player.js';
@@ -18,8 +18,44 @@ import { Ringkasan } from './ringkasan.js';
 import { Kronik } from './kronik.js';
 import { Teater } from './teater.js';
 import { NG_QUOTES, NG_HUJAN, NG_TITLE, ngPrologue } from './ngplus.js';
+import { Build } from './build.js';
+import { Ally } from './ally.js';
 import { markChapter, markRun, markFinished, loadProgress } from './progress.js';
 import { t, toggleLang, LANG } from './i18n.js';
+import { RUN_ABORTED } from './runabort.js';
+
+/** tekstur noda darah 16×16 (deterministik) untuk decal di tanah saat musuh tumbang */
+function decalTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 16;
+  const g = c.getContext('2d');
+  let seed = 7;
+  const r = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+  for (let i = 0; i < 46; i++) {
+    const x = 8 + (r() - 0.5) * 12, y = 8 + (r() - 0.5) * 12;
+    const d = Math.hypot(x - 8, y - 8);
+    if (d > 7.5 || (d > 4 && r() < 0.55)) continue;
+    g.fillStyle = r() < 0.3 ? '#5a0c08' : '#7a1410';
+    g.fillRect(Math.floor(x), Math.floor(y), 1, 1);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.magFilter = t.minFilter = THREE.NearestFilter;
+  t.generateMipmaps = false;
+  return t;
+}
+
+// --- sumber daya bersama untuk partikel darah/kilatan (satu geometri, material per warna) ---
+const _burstGeo = new THREE.BoxGeometry(0.07, 0.07, 0.07);
+const _burstMats = new Map();
+function burstMat(color) {
+  let m = _burstMats.get(color);
+  if (!m) { m = new THREE.MeshBasicMaterial({ color }); _burstMats.set(color, m); }
+  return m;
+}
+// --- vektor sementara (tidak dialokasikan tiap frame) ---
+const _v1 = new THREE.Vector3();
+const _v2 = new THREE.Vector3();
+const _v3 = new THREE.Vector3();
 
 // ---------------------------------------------------------------------------
 // Data arena: semua posisi memakai koordinat dunia (x, y, z)
@@ -299,6 +335,7 @@ const CH = {
   IV: { num: { ID: 'BABAK IV', EN: 'CHAPTER IV' }, title: { ID: 'PETA UNTUK LAMAJANG', EN: 'A MAP FOR LAMAJANG' }, date: { ID: 'BENTENG PEJARAKAN · 1316', EN: 'PEJARAKAN FORT · 1316' } },
   V: { num: { ID: 'BABAK V', EN: 'CHAPTER V' }, title: { ID: 'MALAM KETIKA RAJA MELARIKAN DIRI', EN: 'THE NIGHT THE KING RAN' }, date: { ID: 'ISTANA TROWULAN · 1319', EN: 'TROWULAN PALACE · 1319' } },
   VI: { num: { ID: 'BABAK VI', EN: 'CHAPTER VI' }, title: { ID: 'SUMPAH PALAPA', EN: 'THE PALAPA OATH' }, date: { ID: 'SADENG · 1331 — TROWULAN · 1336', EN: 'SADENG · 1331 — TROWULAN · 1336' } },
+  VI2: { num: { ID: 'BABAK VI · BAGIAN 2', EN: 'CHAPTER VI · PART 2' }, title: { ID: 'MEMBANGUN TROWULAN', EN: 'BUILDING TROWULAN' }, date: { ID: 'TROWULAN · 1334 — 1350', EN: 'TROWULAN · 1334 – 1350' } },
   VII: { num: { ID: 'BABAK VII', EN: 'CHAPTER VII' }, title: { ID: 'BUBAT', EN: 'BUBAT' }, date: { ID: 'LAPANGAN BUBAT · 1357', EN: 'BUBAT FIELD · 1357' } },
   VIII: { num: { ID: 'BABAK VIII', EN: 'CHAPTER VIII' }, title: { ID: 'PAREGREG', EN: 'PAREGREG' }, date: { ID: 'SUNGAI PAREGREG · 1404 — 1406', EN: 'PAREGREG RIVER · 1404 — 1406' } },
   HJ: { num: { ID: 'SELINGAN', EN: 'INTERLUDE' }, title: { ID: 'HUJAN DI JALAN TROWULAN', EN: 'RAIN ON THE ROAD TO TROWULAN' }, date: { ID: 'JALAN UTARA · 1477', EN: 'NORTH ROAD · 1477' } },
@@ -420,13 +457,8 @@ const BOSSES = {
   },
 };
 
-// Urutan babak: tiap babak = dialog pembuka -> arena -> penutup
-const ACT_FLOW = [
-  { key: 'hutan',   chapter: 'chapter',  arena: 'arena1', scene: 'intro',       outro: 'hutanOutro',    play: 'playHutan' },
-  { key: 'gerbang', chapter: 'chapter2', arena: 'arena2', scene: 'kediriIntro', outro: 'kediriVictory', play: 'playGerbang' },
-  { key: 'pantai',  chapter: 'chapter3', arena: 'arena3', scene: 'pantaiIntro', outro: 'pantaiVictory', play: 'playPantai' },
-  { key: 'sawah',   chapter: 'chapter4', arena: 'arena4', scene: 'sawahIntro',  outro: 'sawahVictory',  play: 'playSawah' },
-];
+// Urutan babak ada di Game._runFlow(): tiap babak = cutscene → dialog → (adegan keraton) → gelombang → duel → penutup.
+// Retry memakai this.act (arena terakhir yang dimainkan) sebagai titik masuk.
 
 export class Game {
   constructor() {
@@ -459,11 +491,18 @@ export class Game {
     this.shake = 0;
     this.hitStop = 0;
     this.zoomPunch = 0;
-    this.mode = 'title';       // title | play | end
+    this.mode = 'title';       // title | play | end | teater
     this.wave = 0;
     this.boss = null;
-    this.busy = false;
     this.act = 'hutan';        // arena yang sedang dimainkan (untuk retry)
+    this.paused = false;
+
+    // --- pembatalan alur async: lihat src/runabort.js ---
+    this._runGen = 0;
+    this._pending = new Set();   // wait() yang masih menggantung → ditolak saat abortRun()
+    this._clearReject = null;    // waitForClear() yang menggantung
+    this._sayReject = null;      // say() yang menggantung
+    this.timeScale = 1;          // >1 hanya untuk uji otomatis (mempercepat wait())
 
     this.hud = {
       root: document.getElementById('hud'),
@@ -478,13 +517,16 @@ export class Game {
       hint: document.getElementById('hint'),
       labelHp: document.getElementById('labelHp'),
       labelSt: document.getElementById('labelSt'),
+      btnPause: document.getElementById('btnPause'),
+      allyWrap: document.getElementById('allyWrap'), allyPips: document.getElementById('allyPips'), allyLabel: document.getElementById('allyLabel'),
+      siegeBar: document.getElementById('siegeBar'), siegeFill: document.getElementById('siegeFill'),
+      stage: document.getElementById('stage'),
     };
 
     this.dialogue = new Dialogue({
       screen: document.getElementById('dlgScreen'),
       name: document.getElementById('dlgName'),
       text: document.getElementById('dlgText'),
-      box: document.getElementById('dlgBox'),
     });
 
     this.ui = {
@@ -508,6 +550,12 @@ export class Game {
       btnStart: document.getElementById('btnStart'),
       btnAgain: document.getElementById('btnAgain'),
       btnMenu: document.getElementById('btnMenu'),
+      pause: document.getElementById('pauseScreen'),
+      pauseTitle: document.getElementById('pauseTitle'),
+      btnResume: document.getElementById('btnResume'),
+      btnQuit: document.getElementById('btnQuit'),
+      btnMute: document.getElementById('btnMute'),
+      btnMuteP: document.getElementById('btnMuteP'),
     };
 
     this.cutscene = new Cutscene(this);
@@ -521,13 +569,26 @@ export class Game {
     this.ringkasan = new Ringkasan(this);
     this.kronik = new Kronik(this);
     this.teater = new Teater(this);
+    this.build = new Build(this);   // MEMBANGUN TROWULAN (1334–1350): mini-game kota
+    // semua adegan non-tempur: satu daftar untuk ditutup sekaligus saat alur dibatalkan
+    this._scenes = [this.court, this.warMap, this.nightWatch, this.karta, this.protokol, this.surat, this.arsip, this.ringkasan, this.build];
     this.WAVES = WAVES;            // ekspos untuk pengujian
     this.BOSSES = BOSSES;
     this.fires = [];
+    this.allies = [];              // prajurit sekutu — hanya di PERANG BESAR (1478)
+    this.decals = [];              // noda darah di tanah (kolam 18 bidang, dipakai bergiliran)
+    this._decalIdx = 0;
+    this.siege = null;             // status pengepungan (lihat siege())
+    this.siegeAllies = 0;          // jumlah prajurit sekutu: dari MEMBANGUN TROWULAN (benteng)
+    this.buildResult = null;       // hasil mini-game kota
+    this.buildPicks = null;
+    this.buildOpen = false;
+    this._lowhp = false;
     this.cutsceneActive = false;
     this.cutCam = null;
     this.appoint = null;
     this.healBonus = 0;
+    this.ngPlus = false;
 
     this.input = { moveX: 0, moveY: 0, blockHeld: false, attackPressed: false, heavyPressed: false, dodgePressed: false, cleavePressed: false };
     this.buf = { attack: false, heavy: false, dodge: false, cleave: false };
@@ -535,6 +596,7 @@ export class Game {
     this._bindInput();
     this._bindUI();
     this.refreshText();
+    this.setMuted(this.sfx.muted);          // label tombol suara sesuai preferensi tersimpan
 
     this.resize();
     window.addEventListener('resize', () => this.resize());
@@ -557,6 +619,10 @@ export class Game {
     this.hud.hint.innerHTML = t('hint');
     this.ui.keysBox.innerHTML = t('keys').map(([k, v]) => `<b>${k}</b><span>${v}</span>`).join('');
     this.ui.tNote.textContent = '';
+    const cutSkip = document.getElementById('cutSkip');
+    if (cutSkip) cutSkip.textContent = t('cutSkip');
+    if (this.ui.btnMute) this.ui.btnMute.textContent = t('soundBtn', !this.sfx.muted);
+    this.refreshPauseText();
   }
 
   _bindUI() {
@@ -568,21 +634,20 @@ export class Game {
     this.ui.btnStart.addEventListener('click', () => this.startRun('hutan', false));
     this.ui.btnNg = document.getElementById('btnNg');
     if (this.ui.btnNg) {
-      const p = loadProgress();
-      this.ui.btnNg.style.display = p.finished > 0 ? '' : 'none';
+      this.ui.btnNg.style.display = loadProgress().finished > 0 ? '' : 'none';
       this.ui.btnNg.addEventListener('click', () => {
-        this.ngPlus = true;
         this.startRun('hutan', true);
       });
     }
-    this.ui.btnAgain.addEventListener('click', () => this.startRun(this.act));
-    this.ui.btnMenu.addEventListener('click', () => {
-      this.ui.end.classList.remove('on');
-      this.ui.title.classList.add('on');
-      this.mode = 'title';
-      this.sfx.stopMusic();
-    });
-    document.getElementById('dlgBox').addEventListener('click', () => this.dialogue.advance());
+    // retry: mulai lagi dari arena terakhir; NG+ tetap NG+
+    this.ui.btnAgain.addEventListener('click', () => this.startRun(this.act, this.ngPlus));
+    this.ui.btnMenu.addEventListener('click', () => this.toTitle());
+    if (this.ui.btnMute) this.ui.btnMute.addEventListener('click', () => this.setMuted(!this.sfx.muted));
+    if (this.ui.btnMuteP) this.ui.btnMuteP.addEventListener('click', () => this.setMuted(!this.sfx.muted));
+    if (this.ui.btnResume) this.ui.btnResume.addEventListener('click', () => this.setPaused(false));
+    if (this.ui.btnQuit) this.ui.btnQuit.addEventListener('click', () => this.toTitle());
+    if (this.hud.btnPause) this.hud.btnPause.addEventListener('click', (e) => { e.stopPropagation(); this.setPaused(true); });
+    // dialog: klik ditangani Dialogue (satu listener di #dlgScreen) — jangan didobel di sini
   }
 
   _bindInput() {
@@ -590,17 +655,20 @@ export class Game {
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Space' || e.code === 'Tab') e.preventDefault();
       if (e.repeat) return;
+      // jeda: ESC / P (hanya saat bertarung, bukan di tengah dialog/cutscene)
+      if (e.code === 'Escape' || e.code === 'KeyP') { this.togglePause(); return; }
       if (this.dialogue.active && (e.code === 'Space' || e.code === 'Enter')) { this.dialogue.advance(); return; }
+      // cutscene: SPASI / ENTER melewati baris yang aktif (selesaikan ketikan, potong jeda)
+      if (this.cutsceneActive && (e.code === 'Space' || e.code === 'Enter')) { this.cutscene.skip(); return; }
+      if (e.code === 'Tab') { if (this.mode === 'play' && !this.paused) this.player.forceRetarget = true; return; }
       const b = codeMap[e.code];
       if (b) this.buf[b] = true;
       if (e.code === 'KeyL') this.player.pressBlock();
-      if (e.code === 'KeyM') {
-        this.sfx.muted = !this.sfx.muted;
-        if (this.sfx.master) this.sfx.master.gain.value = this.sfx.muted ? 0 : 0.55;
-      }
+      if (e.code === 'KeyM') this.setMuted(!this.sfx.muted);
     });
     this.canvas.addEventListener('mousedown', (e) => {
       if (this.dialogue.active) { this.dialogue.advance(); return; }
+      if (this.cutsceneActive) { this.cutscene.skip(); return; }
       if (e.button === 0) this.buf.attack = true;
       if (e.button === 2) { this.mouseBlock = true; this.player.pressBlock(); }
     });
@@ -608,9 +676,90 @@ export class Game {
     this.canvas.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
+  // ---------------- suara & jeda ----------------
+  /** bisu/nyala suara (dipakai tombol + tombol M); tersimpan di perangkat */
+  setMuted(m) {
+    this.sfx.setMuted(!!m);
+    if (this.ui.btnMute) this.ui.btnMute.textContent = t('soundBtn', !this.sfx.muted);
+    this.refreshPauseText();
+  }
+
+  /** apakah boleh menjeda: hanya saat benar-benar bertarung */
+  canPause() {
+    return this.mode === 'play' && this.player.alive
+      && !this.dialogue.active && !this.cutsceneActive
+      && !this.courtOpen && !this.mapOpen && !this.guardOpen && !this.kartaOpen
+      && !this.protokolOpen && !this.suratOpen && !this.arsipOpen;
+  }
+
+  setPaused(on) {
+    if (on) {
+      if (!this.canPause()) return;
+      this.paused = true;
+      this.refreshPauseText();
+      this.ui.pause.classList.add('on');
+      this.sfx.stopMusic();
+      this.keys = {};
+    } else {
+      if (!this.paused) return;
+      this.paused = false;
+      this.ui.pause.classList.remove('on');
+      if (this.mode === 'play') this.sfx.startMusic();
+    }
+  }
+
+  togglePause() { this.setPaused(!this.paused); }
+
+  refreshPauseText() {
+    if (!this.ui.pause) return;
+    this.ui.pauseTitle.textContent = t('pause');
+    if (this.ui.btnResume) this.ui.btnResume.textContent = t('resume');
+    if (this.ui.btnQuit) this.ui.btnQuit.textContent = t('quit');
+    if (this.ui.btnMuteP) this.ui.btnMuteP.textContent = t('soundBtn', this.sfx.muted);
+    const note = document.getElementById('pauseNote');
+    if (note) note.textContent = t('pauseNote');
+  }
+
+  /** kembali ke layar judul: batalkan alur yang berjalan, bersihkan arena & layar */
+  toTitle() {
+    this.abortRun();
+    this.mode = 'title';
+    this.setPaused(false);
+    this.sfx.stopMusic();
+    this.sfx.ambienceStop();
+    this.enemies.forEach((e) => e.dispose());
+    this.enemies = [];
+    this.boss = null;
+    this.clearFires();
+    this.clearAllies();
+    this.clearDecals();
+    this.endSiege();
+    this.onSiegeGroup = null;
+    this.buildOpen = false;
+    this._lowhp = false;
+    this.hud.stage.classList.remove('lowhp');
+    this.particles.forEach((p) => this.scene.remove(p.mesh));
+    this.particles = [];
+    this.hud.root.classList.remove('on');
+    this.hud.bossWrap.classList.remove('on');
+    this.ui.end.classList.remove('on');
+    this.ui.card.classList.remove('on');
+    this.ui.bossCard.classList.remove('on');
+    this.ui.letterbox.classList.remove('on');
+    this.player.reset();
+    this.ui.title.classList.add('on');
+    if (this.ui.btnNg) this.ui.btnNg.style.display = loadProgress().finished > 0 ? '' : 'none';
+  }
+
   // ---------------- loop ----------------
   frame() {
     const raw = Math.min(0.05, this.clock.getDelta());
+
+    // jeda: gambar terus (tanpa update) supaya layar menu di atasnya punya latar hidup-statis
+    if (this.paused) {
+      this.renderer.render(this.scene, this.camera);
+      return;
+    }
 
     if (this.hitStop > 0) {
       this.hitStop -= raw;
@@ -619,11 +768,11 @@ export class Game {
       return;
     }
 
-    if (this.mode === 'title') {
-      this.camYaw += raw * 0.06;
-      this.updateCamera(raw, 0.6);
+    if (this.mode === 'play' || this.mode === 'end') {
+      this.updatePlay(raw);          // 'end' masih diperbarui agar pose tumbang & musuh selesai animasinya
     } else {
-      this.updatePlay(raw);
+      if (this.mode === 'title') this.camYaw += raw * 0.06;
+      this.updateCamera(raw, 0.6);   // title | teater
     }
 
     this.arena.update(performance.now() / 1000, raw);
@@ -646,7 +795,7 @@ export class Game {
     this.input.moveY = clamp1(((k.KeyW ? 1 : 0) - (k.KeyS ? 1 : 0)) + tv.y);
 
     if (!this.dialogue.active && !this.cutsceneActive && !this.courtOpen && !this.mapOpen
-      && !this.guardOpen && !this.kartaOpen && !this.protokolOpen && !this.suratOpen && !this.arsipOpen && this.player.alive) {
+      && !this.guardOpen && !this.kartaOpen && !this.protokolOpen && !this.suratOpen && !this.arsipOpen && !this.buildOpen && this.player.alive) {
       this.player.update(dt, this.input, this.enemies, (e, dmg) => this.onHitEnemy(e, dmg));
     } else {
       this.player.update(dt, { ...this.input, attackPressed: false, heavyPressed: false, dodgePressed: false, cleavePressed: false, moveX: 0, moveY: 0 }, this.enemies, null);
@@ -655,11 +804,22 @@ export class Game {
     shareAllies(this.enemies);
 
     for (const e of this.enemies) {
-      e.update(dt, this.player, separationFor(e, this.enemies), () => { this.shake = Math.min(1, this.shake + 0.12); });
+      // prajurit sekutu yang lebih dekat menjadi sasaran (bos selalu mendatangi pemain: itu duel)
+      const tgt = this.targetFor(e);
+      const onHit = tgt === this.player ? () => { this.shake = Math.min(1, this.shake + 0.12); } : () => {};
+      e.update(dt, tgt, separationFor(e, this.enemies), onHit);
       const clamped = this.arena.clamp(e.pos);
       // kuda yang menabrak batas arena patah dan kelelahan → celah serang
       if (clamped) e.abortCharge();
+      // tumbang: noda di tanah; bos: satu ketukan gong + slow-mo singkat
+      if (e.dead && !e._decalled) {
+        e._decalled = true;
+        this.spawnDecal(e.pos);
+        if (e.isBoss && tgt === this.player) { this.hitStop = Math.max(this.hitStop, 0.42); this.zoomPunch = 1; this.sfx.gong(); }
+      }
     }
+    this.updateAllies(dt);
+    if (this.siege) this.updateSiege(dt);
     this.arena.clamp(this.player.pos);
 
     if (this.player.hitStop) { this.hitStop = this.player.hitStop; this.player.hitStop = 0; }
@@ -668,14 +828,29 @@ export class Game {
     this.updateFires(dt);
 
     // HUD
-    this.hud.root.style.opacity = (this.dialogue.active || this.cutsceneActive || this.courtOpen || this.mapOpen || this.guardOpen || this.kartaOpen || this.protokolOpen || this.suratOpen || this.arsipOpen) ? '0' : '1';
+    const inScene = this.dialogue.active || this.cutsceneActive || this.courtOpen || this.mapOpen
+      || this.guardOpen || this.kartaOpen || this.protokolOpen || this.suratOpen || this.arsipOpen || this.buildOpen;
+    this.hud.root.style.opacity = (this.mode !== 'play' || inScene) ? '0' : '1';
     const hpPct = Math.max(0, this.player.hp / this.player.maxHp) * 100;
     this.hud.hp.style.width = hpPct + '%';
     this.hud.hpNum.textContent = Math.ceil(this.player.hp);
     this.hud.st.style.width = Math.max(0, this.player.stam / this.player.maxStam) * 100 + '%';
-    if (this.boss && this.boss.alive) {
-      this.hud.bossFill.style.width = (this.boss.hp / this.boss.maxHp) * 100 + '%';
+    // bar bos hanya selama bosnya hidup (sebelumnya tetap terlihat 0% sampai ganti arena)
+    const bossOn = !!(this.boss && this.boss.alive);
+    this.hud.bossWrap.classList.toggle('on', bossOn);
+    if (bossOn) this.hud.bossFill.style.width = (this.boss.hp / this.boss.maxHp) * 100 + '%';
+    // HUD perang besar: titik prajurit sekutu yang masih berdiri + bar hitung mundur evakuasi
+    const alliesOn = !!this.siege && this.allies.length > 0;
+    this.hud.allyWrap.classList.toggle('on', alliesOn);
+    if (alliesOn) {
+      const n = this.allies.filter((a) => a.alive).length;
+      this.hud.allyPips.textContent = '●'.repeat(n) + '○'.repeat(Math.max(0, this.siege.allyTotal - n));
     }
+    this.hud.siegeBar.classList.toggle('on', !!this.siege);
+    if (this.siege) this.hud.siegeFill.style.width = Math.max(0, Math.min(100, (this.siege.t / this.siege.total) * 100)) + '%';
+    // darah rendah: tepi merah berdenyut + layar sedikit pucat (CSS #stage.lowhp)
+    const low = this.player.alive && this.player.hp / this.player.maxHp < 0.3;
+    if (low !== this._lowhp) { this._lowhp = low; this.hud.stage.classList.toggle('lowhp', low); }
 
     this.hbTimer = (this.hbTimer || 0) + dt;
     if (this.player.hp > 0 && this.player.hp < 32 && this.hbTimer > 1.05) {
@@ -686,7 +861,8 @@ export class Game {
     if (!this.player.alive && this.mode === 'play') {
       this.mode = 'end';
       this.sfx.stopMusic();
-      setTimeout(() => this.showEnd(false), 900);
+      const gen = this._runGen;                 // layar tewas hanya untuk run ini, bukan run yang dimulai di dalam 0,9 dtk
+      setTimeout(() => { if (gen === this._runGen) this.showEnd(false); }, 900);
     }
   }
 
@@ -702,15 +878,11 @@ export class Game {
     }
     const p = this.player.pos;
     const target = this.boss && this.boss.alive ? this.boss.pos : p;
-    const mid = new THREE.Vector3().addVectors(p, target).multiplyScalar(0.5);
-    const want = new THREE.Vector3(
-      p.x + Math.sin(this.camYaw) * 10.4,
-      5.75,
-      p.z + Math.cos(this.camYaw) * 10.4
-    );
+    const mid = _v1.addVectors(p, target).multiplyScalar(0.5);
+    const want = _v2.set(p.x + Math.sin(this.camYaw) * 10.4, 5.75, p.z + Math.cos(this.camYaw) * 10.4);
     this.camPos.lerp(want, Math.min(1, dt * 3.4 * strength));
 
-    const look = new THREE.Vector3().lerpVectors(p, mid, 0.35);
+    const look = _v3.lerpVectors(p, mid, 0.35);
     look.y = 1.42;
 
     this.shake = Math.max(0, this.shake - dt * 2.6);
@@ -723,8 +895,9 @@ export class Game {
 
   // ---------------- partikel ----------------
   spawnBurst(pos, count = 7, color = 0x8e1210) {
+    const mat = burstMat(color);
     for (let i = 0; i < count; i++) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.07, 0.07), new THREE.MeshBasicMaterial({ color }));
+      const m = new THREE.Mesh(_burstGeo, mat);
       m.position.copy(pos).add(new THREE.Vector3((Math.random() - 0.5) * 0.5, 0.9 + Math.random() * 0.5, (Math.random() - 0.5) * 0.5));
       this.scene.add(m);
       this.particles.push({
@@ -744,8 +917,7 @@ export class Game {
       p.mesh.position.addScaledVector(p.v, dt);
       if (p.mesh.position.y < 0.04) { p.mesh.position.y = 0.04; p.v.multiplyScalar(0); }
       if (p.t > p.life) {
-        this.scene.remove(p.mesh);
-        p.mesh.geometry.dispose();
+        this.scene.remove(p.mesh);          // geometri & material dibagi — tidak dibuang per partikel
         this.particles.splice(i, 1);
       }
     }
@@ -804,8 +976,60 @@ export class Game {
   }
 
   // ---------------- alur ----------------
-  wait(ms) { return new Promise((res) => setTimeout(res, ms)); }
-  say(sceneKey) { return new Promise((res) => this.dialogue.play(sceneKey, LANG.current, res)); }
+  /**
+   * Tunggu ms milidetik — sadar jeda & sadar pembatalan alur.
+   * Saat abortRun() dipanggil, semua wait() yang menggantung ditolak (RUN_ABORTED)
+   * supaya alur lama tidak menyala lagi setelah pemain retry / keluar ke menu.
+   */
+  wait(ms) {
+    return new Promise((res, rej) => {
+      let remaining = ms;
+      let last = performance.now();
+      let timer = 0;
+      const entry = { rej, clear: () => clearTimeout(timer) };
+      this._pending.add(entry);
+      const tick = () => {
+        const now = performance.now();
+        if (!this.paused) remaining -= (now - last) * (this.timeScale || 1);
+        last = now;
+        if (remaining <= 0) { this._pending.delete(entry); res(); return; }
+        timer = setTimeout(tick, Math.min(60, Math.max(16, remaining)));
+      };
+      timer = setTimeout(tick, Math.min(60, Math.max(16, ms)));
+    });
+  }
+  say(sceneKey) {
+    return new Promise((res, rej) => {
+      this._sayReject = rej;
+      this.dialogue.play(sceneKey, LANG.current, () => { this._sayReject = null; res(); });
+    });
+  }
+
+  /** Batalkan alur async yang sedang berjalan (dipanggil sebelum run baru & saat keluar ke menu). */
+  abortRun() {
+    this._runGen++;
+    for (const entry of this._pending) { entry.clear(); entry.rej(RUN_ABORTED); }
+    this._pending.clear();
+    if (this._clearReject) { const r = this._clearReject; this._clearReject = null; r(); }
+    if (this._sayReject) { const r = this._sayReject; this._sayReject = null; this.dialogue.cancel(); r(RUN_ABORTED); }
+    this.cutscene.cancel();
+    for (const s of this._scenes) {
+      if (s && s.resolve) {
+        const r = s.resolve;
+        s.resolve = null;
+        if (typeof s.abort === 'function') s.abort();      // cleanup khusus adegan (mis. listener keyboard)
+        s.root.classList.remove('on');
+        r({ aborted: true });
+      }
+    }
+  }
+
+  /** buka adegan non-tempur; hasil {aborted:true} (dari abortRun) diterjemahkan menjadi RUN_ABORTED */
+  async openScene(scene, ...args) {
+    const out = await scene.open(...args);
+    if (out && out.aborted) throw RUN_ABORTED;
+    return out;
+  }
 
   /** ganti arena: buang yang lama, bangun baru, kembalikan pemain ke titik awal */
   async enterArena(kind) {
@@ -818,6 +1042,11 @@ export class Game {
     this.boss = null;
     this.hud.bossWrap.classList.remove('on');
     this.clearFires();
+    this.clearAllies();
+    this.clearDecals();
+    this.endSiege();
+    // kota yang dibangun di 1334–1350: prajurit yang makan cukup bertarung lebih lama
+    this.player.maxHp = 100 + ((this.buildResult && this.buildResult.hp) || 0);
     this.player.reset();
     this.player.pos.set(0, 0, kind === 'hutan' ? 5 : kind === 'sawah' ? 8.4 : kind === 'istana' ? 5.6 : 7.2);
     this.player.hp = this.player.maxHp;
@@ -873,19 +1102,35 @@ export class Game {
     this.player.stam = this.player.maxStam;
   }
 
-  ban(key) {
+  ban(key, record = true) {
     const c = CH[key];
     const l = LANG.current;
-    // catat kemajuan (untuk tanda di layar KRONIK) — tidak memengaruhi permainan
-    const idx = { I: 1, I2: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9 }[key] || 0;
-    if (idx) markChapter(idx, key);
+    // catat kemajuan (untuk tanda di layar KRONIK) — tidak memengaruhi permainan.
+    // Mode teater memanggil dengan record=false: menonton bukan memainkan.
+    if (record) {
+      const idx = { I: 1, I2: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7, VIII: 8, IX: 9 }[key] || 0;
+      if (idx) markChapter(idx, key);
+    }
     const q = this.ngPlus && NG_QUOTES[key] ? NG_QUOTES[key][l] : '';
     return { num: c.num[l], title: c.title[l], date: c.date[l], note: q };
   }
 
   n(id, en) { return LANG.current === 'ID' ? id : en; }
 
+  /**
+   * Mulai satu permainan penuh (dari awal, atau dari arena `fromAct` saat retry).
+   * Alur lama (bila ada) dibatalkan lebih dulu; RUN_ABORTED ditangkap di sini.
+   */
   async startRun(fromAct = 'hutan', ng = false) {
+    this.abortRun();
+    try {
+      await this._runFlow(fromAct, ng);
+    } catch (e) {
+      if (e !== RUN_ABORTED) { console.error('[majapahit] alur berhenti:', e); throw e; }
+    }
+  }
+
+  async _runFlow(fromAct = 'hutan', ng = false) {
     this.ngPlus = !!ng;
     markRun();
     this.sfx.init();
@@ -894,7 +1139,6 @@ export class Game {
     this.ui.end.classList.remove('on');
     this.hud.root.classList.add('on');
     this.mode = 'play';
-    this.busy = true;
 
     this.particles.forEach((p) => this.scene.remove(p.mesh));
     this.particles = [];
@@ -929,6 +1173,12 @@ export class Game {
     this.plan = null;
     this.guardPosts = null;
     this.clearFires();
+    this.buildResult = null;
+    this.buildPicks = null;
+    this.buildOpen = false;
+    this.siegeAllies = 0;
+    this.siege = null;
+    this.onSiegeGroup = null;
 
     // ============ BABAK I · BAGIAN 1 ============
     if (fromAct === 'hutan') {
@@ -941,7 +1191,11 @@ export class Game {
         { narration: this.n('Yang akan kau mainkan adalah yang ia salin: tiga ratus tahun, dari sebuah rawa di Tarik sampai sebuah pasar yang kosong.', 'What you are about to play is what he copied: three hundred years, from a marsh in Tarik to an empty market.'), hold: 3.2 },
         ...(this.ngPlus ? [{ narration: ngPrologue(loadProgress().runs, LANG.current), hold: 3.4 }] : []),
       ]);
-      await this.card('PROLOG', '1527 · YANG TERSISA ADALAH CATATAN');
+      const l0 = LANG.current;
+      await this.card(
+        this.ngPlus ? `PROLOG · ${NG_TITLE[l0].sub}` : 'PROLOG',
+        this.ngPlus ? this.n('1527 · SALINAN KEDUA', '1527 · THE SECOND COPY') : '1527 · YANG TERSISA ADALAH CATATAN'
+      );
       await this.wait(1400);
       this.ui.card.classList.remove('on');
       await this.cutscene.play([
@@ -1132,6 +1386,9 @@ export class Game {
       { narration: this.n('Dua puluh satu tahun kemudian, di lapangan Bubat, sumpah itu akan menagih harganya — dan yang membayar bukan orang yang bersumpah.', 'Twenty-one years later, on the field of Bubat, that oath will present its bill — and the ones who pay will not be the man who swore it.'), hold: 2.9 },
     ]);
 
+    // ============ BABAK VI · BAGIAN 2 — MEMBANGUN TROWULAN (1334–1350) ============
+    await this.buildScene();
+
     // ============ BABAK VII — BUBAT (1357) ============
     await this.enterArena('bubat');
     await this.cutscene.play([
@@ -1237,16 +1494,55 @@ export class Game {
     this.ui.card.classList.remove('on');
 
     // ---- ringkasan semua pilihan, lalu TAMAT ----
-    await this.ringkasan.show(LANG.current);
+    await this.openScene(this.ringkasan, LANG.current);
     markFinished();
     this.finalEnd = true;
     this.showEnd(true);
   }
 
+  // ======================= BABAK VI · BAGIAN 2 : MEMBANGUN TROWULAN (1334–1350) =======================
+  /**
+   * Satu-satunya bagian tanpa pedang: mini-game membangun kota (src/build.js).
+   * Hasilnya bukan hiasan — kemakmuran kota menjadi pulih darah per gelombang, darah maksimum,
+   * dan jumlah prajurit yang masih berdiri di gerbang tahun 1478.
+   */
+  async buildScene() {
+    await this.enterArena('alun');            // latar: alun-alun Trowulan yang akan dibangun
+    this.sfx.setTension(1);
+    await this.cutscene.play([
+      { fade: 1, fadeDur: 0.6 },
+      { cam: { x: -8, y: 7, z: 13, lx: 0, ly: 1.5, lz: -4, dur: 0.2 } },
+      { fade: 0, fadeDur: 0.9 },
+      { narration: this.n('Trowulan, 1334. Untuk pertama kalinya dalam empat puluh tahun tidak ada tentara yang harus dihadapi di gerbang. Ada kota yang harus dibangun.', 'Trowulan, 1334. For the first time in forty years there is no army at the gate. There is a city to build.'), hold: 2.8 },
+      { narration: this.n('Bagus Wira duduk di balai pekerjaan dengan satu peta kosong, satu buku kas, dan lima tahun sebelum patih amangkubhumi menagih hasilnya.', 'Bagus Wira sits in the works hall with one empty map, one ledger, and five years before the mahapatih asks for results.'), hold: 2.8 },
+      { fade: 1, fadeDur: 0.5 },
+      { banner: { ...this.ban('VI2'), dur: 3400 } },
+      { snap: true },
+      { fade: 0, fadeDur: 0.6 },
+    ]);
+    await this.say('buildIntro');
+    this.buildOpen = true;
+    const r = await this.openScene(this.build, LANG.current);
+    this.buildOpen = false;
+    this.buildResult = r;
+    this.buildPicks = r;
+    this.healBonus += r.heal || 0;
+    this.siegeAllies = Math.min(6, 2 + (r.allies || 0));     // dua prajurit tua selalu ada di gerbang 1478
+    const lang = LANG.current;
+    const fx = lang === 'ID'
+      ? `KEMAKMURAN ${r.makmur} · PULIH +${r.heal}/GELOMBANG · DARAH +${r.hp} · ${this.siegeAllies} PRAJURIT DI 1478`
+      : `PROSPERITY ${r.makmur} · HEAL +${r.heal}/WAVE · HP +${r.hp} · ${this.siegeAllies} SOLDIERS IN 1478`;
+    this.card(lang === 'ID' ? r.name : r.nameEn, fx);
+    await this.wait(3200);
+    this.ui.card.classList.remove('on');
+    this.showSubtitle(lang === 'ID' ? r.text : r.textEn, 3200);
+    await this.wait(900);
+  }
+
   /** adegan non-tempur: BALAI PETA — memilih urutan serangan */
   async mapScene() {
     this.mapOpen = true;
-    const picks = await this.warMap.open(LANG.current);
+    const picks = await this.openScene(this.warMap, LANG.current);
     this.mapOpen = false;
     this.plan = picks.plan;
 
@@ -1273,7 +1569,7 @@ export class Game {
   /** adegan non-tempur: menunjuk patih & senopati */
   async courtScene() {
     this.courtOpen = true;
-    const picks = await this.court.open(LANG.current);
+    const picks = await this.openScene(this.court, LANG.current);
     this.courtOpen = false;
     this.appoint = picks;
     const nama = (id) => id.toUpperCase();
@@ -1291,25 +1587,29 @@ export class Game {
   }
 
   // ======================= BARA API (pembakar & fase 2 Ra Kuti) =======================
+  // geometri & material bara dibagi semua api (dulu dibuat baru tiap kendi → bocor GPU)
+  get _fireRes() {
+    if (!this.__fireRes) {
+      this.__fireRes = {
+        ashGeo: new THREE.CircleGeometry(1.0, 9), ashMat: new THREE.MeshBasicMaterial({ color: 0x241209, transparent: true, opacity: 0.85 }),
+        tongueGeo: new THREE.ConeGeometry(0.34, 0.9, 5), tongueMat: new THREE.MeshBasicMaterial({ color: 0xff8a2b, transparent: true, opacity: 0.9 }),
+        coreGeo: new THREE.ConeGeometry(0.18, 0.55, 5), coreMat: new THREE.MeshBasicMaterial({ color: 0xffe07a, transparent: true, opacity: 0.95 }),
+      };
+    }
+    return this.__fireRes;
+  }
+
   spawnFire(pos, life = 6) {
+    const R = this._fireRes;
     const g = new THREE.Group();
-    const ash = new THREE.Mesh(
-      new THREE.CircleGeometry(1.0, 9),
-      new THREE.MeshBasicMaterial({ color: 0x241209, transparent: true, opacity: 0.85 })
-    );
+    const ash = new THREE.Mesh(R.ashGeo, R.ashMat);
     ash.rotation.x = -Math.PI / 2;
     ash.position.y = 0.03;
     g.add(ash);
-    const tongue = new THREE.Mesh(
-      new THREE.ConeGeometry(0.34, 0.9, 5),
-      new THREE.MeshBasicMaterial({ color: 0xff8a2b, transparent: true, opacity: 0.9 })
-    );
+    const tongue = new THREE.Mesh(R.tongueGeo, R.tongueMat);
     tongue.position.y = 0.45;
     g.add(tongue);
-    const core = new THREE.Mesh(
-      new THREE.ConeGeometry(0.18, 0.55, 5),
-      new THREE.MeshBasicMaterial({ color: 0xffe07a, transparent: true, opacity: 0.95 })
-    );
+    const core = new THREE.Mesh(R.coreGeo, R.coreMat);
     core.position.y = 0.32;
     g.add(core);
     const light = new THREE.PointLight(0xff7a24, 1.3, 6.5, 2);
@@ -1353,7 +1653,7 @@ export class Game {
           this.player.hp = Math.max(0, this.player.hp - 5);
           this.shake = Math.min(1, this.shake + 0.18);
           this.spawnBurst(new THREE.Vector3(p.x, 0.2, p.z), 3, 0xff8a2b);
-          if (this.player.hp <= 0) { this.player.alive = false; this.player.dead = true; }
+          if (this.player.hp <= 0) this.player.dead = true;      // 'alive' getter hanya-baca: menugaskannya melempar TypeError & membekukan loop
         }
       }
     }
@@ -1362,7 +1662,7 @@ export class Game {
   /** adegan non-tempur: MALAM PENJAGAAN — bagi pengawal ke pintu istana */
   async watchScene() {
     this.guardOpen = true;
-    const picks = await this.nightWatch.open(LANG.current, 3);
+    const picks = await this.openScene(this.nightWatch, LANG.current, 3);
     this.guardOpen = false;
     this.guardPosts = picks.posts;
 
@@ -1403,7 +1703,7 @@ export class Game {
   /** adegan non-tempur: KARTA — membangun kota & menarik pajak */
   async kartaScene() {
     this.kartaOpen = true;
-    const picks = await this.karta.open(LANG.current, 3);
+    const picks = await this.openScene(this.karta, LANG.current, 3);
     this.kartaOpen = false;
     this.kartaPicks = picks;
 
@@ -1476,7 +1776,7 @@ export class Game {
   /** adegan non-tempur: PROTOKOL — bagaimana rombongan Sunda disambut */
   async protokolScene() {
     this.protokolOpen = true;
-    const out = await this.protokol.open(LANG.current);
+    const out = await this.openScene(this.protokol, LANG.current);
     this.protokolOpen = false;
     this.protokolPick = out.choice;
 
@@ -1544,7 +1844,7 @@ export class Game {
   /** adegan non-tempur: SURAT DAN CAP — memilih pihak dalam perang saudara */
   async suratScene() {
     this.suratOpen = true;
-    const out = await this.surat.open(LANG.current);
+    const out = await this.openScene(this.surat, LANG.current);
     this.suratOpen = false;
     this.suratPick = out.choice;
 
@@ -1644,7 +1944,7 @@ export class Game {
   /** adegan non-tempur: ARSIP — apa yang diselamatkan dari kanselir */
   async arsipScene() {
     this.arsipOpen = true;
-    const out = await this.arsip.open(LANG.current);
+    const out = await this.openScene(this.arsip, LANG.current);
     this.arsipOpen = false;
     this.arsipPick = out.choice;
 
@@ -1711,54 +2011,59 @@ export class Game {
     ]);
   }
 
+  /**
+   * BABAK IX (1478) — PERANG BESAR. Bukan dua gelombang lalu bos: warga dievakuasi selama
+   * 48 detik sementara gelombang Demak datang terus, dua panglima menerobos, kota terbakar,
+   * pemanah gerbang menembak, dan prajurit sekutu (dari benteng yang kau bangun di 1350)
+   * berperang di sampingmu. Setelah itu: duel terakhir.
+   */
   async playSirna() {
     this.sfx.setTension(2);
     this.sfx.startMusic();
+    this.hud.wave.textContent = t('waveOf', 1, 3, '9');
 
-    const waves = WAVES.sirna;
-    for (let i = 0; i < waves.length; i++) {
-      const w = waves[i];
-      this.wave = i + 1;
-      this.hud.wave.textContent = t('waveOf', i + 1, waves.length + 1, '9');
-      this.sfx.setTension(w.tension);
+    // prajurit sekutu: dua orang tua yang tidak mau pergi + satu per benteng yang masih berdiri dari 1350
+    const n = Math.max(2, Math.min(6, this.siegeAllies || 2));
+    this.spawnAllies(n);
+    await this.say('siegeStart');
 
-      if (w.scene) await this.say(w.scene);
-
-      let list = w.spawn.slice();
-      if (i === 0) {
-        for (let k = 0; k < (this.wave1Plus || 0); k++) list.push(['bayaran', { x: k ? 5.6 : -5.6, z: -2.4 }]);
-        if (this.wave1Minus) list = list.slice(0, Math.max(1, list.length - this.wave1Minus));
-      } else {
-        for (let k = 0; k < (this.wave2Plus || 0); k++) list.push(['bayaran', { x: k ? 5.0 : -5.0, z: 0.8 }]);
-        if (this.wave2Minus) {
-          const idx = list.findIndex(([type]) => type === 'panahKota');
-          if (idx >= 0) list.splice(idx, 1);
-        }
+    const G = [
+      [['bayaran', { x: -4.2, z: -5.8 }], ['bayaran', { x: 4.2, z: -5.8 }], ['bayaran', { x: -1.8, z: -3.4 }], ['bayaran', { x: 1.8, z: -3.4 }], ['bayaran', { x: 0, z: -7.6 }]],
+      [['kota', { x: -3.4, z: -6.2 }], ['kota', { x: 3.4, z: -6.2 }], ['bayaran', { x: -1.2, z: -2.8 }], ['bayaran', { x: 1.2, z: -2.8 }], ['panahKota', { x: 6.0, z: -7.4 }], ['panahKota', { x: -6.0, z: -7.4 }]],
+      [['komandan', { x: 0, z: -7.2 }], ['bayaran', { x: -4.6, z: -4.0 }], ['bayaran', { x: 4.6, z: -4.0 }], ['kota', { x: -2.2, z: -6.6 }], ['kota', { x: 2.2, z: -6.6 }]],
+      [['tandang', { x: -3.0, z: -6.8 }], ['bayaran', { x: 3.2, z: -3.0 }], ['bayaran', { x: -1.0, z: -2.4 }], ['bayaran', { x: 1.4, z: -5.6 }], ['panahKota', { x: 5.6, z: -7.4 }], ['kota', { x: 0, z: -7.8 }]],
+      [['bayaran', { x: -5.0, z: -3.6 }], ['bayaran', { x: 5.0, z: -3.6 }], ['bayaran', { x: -2.4, z: -6.4 }], ['bayaran', { x: 2.4, z: -6.4 }], ['kota', { x: 0, z: -7.6 }], ['panahKota', { x: -5.8, z: -7.4 }], ['panahKota', { x: 5.8, z: -7.4 }]],
+    ];
+    this.onSiegeGroup = (gi) => {
+      if (gi === 2) this.showSubtitle(this.n('Seorang panglima Demak menerobos lewat utara!', 'A Demak commander breaks through from the north!'), 2200);
+      if (gi === 3) this.showSubtitle(this.n('Yang kedua datang dari timur. Pasukanmu tinggal setengah.', 'The second one comes from the east. Half your men are left.'), 2400);
+      // panglima (jenis bos) di pengepungan bukan duel: darahnya dipangkas
+      for (const e of this.enemies) {
+        if (e.alive && e.isBoss && !e._siegeScaled) { e._siegeScaled = true; e.hp = Math.round(e.hp * 0.55); e.maxHp = e.hp; }
       }
+    };
+    await this.runSiege(48, G, { archers: [{ x: -4.5, y: 3.4, z: 8.6 }, { x: 4.5, y: 3.4, z: 8.6 }] });
+    this.onSiegeGroup = null;
+    this.endSiege();
+    const left = this.allies.filter((a) => a.alive).length;
+    this.showSubtitle(this.n(`WARGA KELUAR. ${left} prajuritmu masih berdiri.`, `THE CIVILIANS ARE OUT. ${left} of your soldiers still stand.`), 3200);
+    this.healPlayer(20 + left * 4);
+    this.showSubtitle(t('heal'), 1400);
+    await this.wait(1500);
+    this.clearAllies();                 // prajurit yang tersisa berangkat bersama warga — gerbang tinggal kau
 
-      this.spawnAt(list, w.enterDelay);
-      await this.waitForClear();
-      this.healPlayer(18);
-      this.showSubtitle(t('heal'), 1400);
-      await this.wait(700);
-
-      if (i === 0) {
-        // cutscene pendek: gerbang terakhir jatuh sebelum duel terakhir
-        await this.cutscene.play([
-          { fade: 1, fadeDur: 0.5 },
-          { cam: { x: 0, y: 7.4, z: 12.5, lx: 0, ly: 2, lz: -4, dur: 0.2 } },
-          { fade: 0, fadeDur: 0.8 },
-          { narration: this.n('Gerbang utara jatuh sebelum matahari terbenam. Tidak ada bala bantuan; tidak ada yang tersisa untuk dikirim.', 'The north gate falls before sunset. No reinforcements come; there is nothing left to send.'), hold: 2.4 },
-          { narration: this.n('Yang tersisa hanya satu panglima tua, beberapa prajurit yang masih mau berdiri, dan satu peti arsip di lantai kanselir.', 'What is left is one old commander, a few soldiers still willing to stand, and one chest of records on the chancery floor.'), hold: 2.6 },
-          { fade: 1, fadeDur: 0.4 },
-          { snap: true },
-          { fade: 0, fadeDur: 0.6 },
-        ]);
-      }
-
-      await this.tightenStage(1, 1.3);
-      await this.wait(500);
-    }
+    // cutscene pendek: para prajurit yang tersisa menutup gerbang dari luar; yang tinggal hanya kau dan komandan mereka
+    await this.cutscene.play([
+      { fade: 1, fadeDur: 0.5 },
+      { cam: { x: 0, y: 7.4, z: 12.5, lx: 0, ly: 2, lz: -4, dur: 0.2 } },
+      { fade: 0, fadeDur: 0.8 },
+      { narration: this.n('Warga sudah di luar tembok. Prajurit yang tersisa menutup gerbang dari luar supaya tidak ada yang kembali — dan supaya tidak ada yang masuk lagi.', 'The civilians are outside the walls. The soldiers who remain shut the gate from the outside so that no one goes back — and no one else comes in.'), hold: 2.6 },
+      { narration: this.n('Yang tersisa di dalam hanya satu panglima tua, beberapa prajurit yang masih mau berdiri, dan satu peti arsip di lantai kanselir.', 'What is left inside is one old commander, a few soldiers still willing to stand, and one chest of records on the chancery floor.'), hold: 2.6 },
+      { fade: 1, fadeDur: 0.4 },
+      { snap: true },
+      { fade: 0, fadeDur: 0.6 },
+    ]);
+    await this.wait(400);
 
     await this.runBoss('sirna', '9');
     await this.wait(600);
@@ -2039,6 +2344,168 @@ export class Game {
     this.healPlayer(15);
   }
 
+  // ---------------- prajurit sekutu & PERANG BESAR (Trowulan, 1478) ----------------
+  /** siapa yang diserang musuh ini: bos selalu mendatangi pemain (duel); prajurit biasa memilih yang terdekat,
+   *  dengan pemain sedikit diutamakan */
+  targetFor(e) {
+    if (e.isBoss || !this.allies.length) return this.player;
+    let best = this.player;
+    let bd = e.pos.distanceToSquared(this.player.pos) * 0.72;
+    for (const a of this.allies) {
+      if (!a.alive) continue;
+      const d = e.pos.distanceToSquared(a.pos);
+      if (d < bd) { bd = d; best = a; }
+    }
+    return best;
+  }
+
+  spawnAllies(n) {
+    const p = this.player.pos;
+    this.hud.allyLabel.textContent = this.n('PASUKAN', 'TROOPS');
+    for (let i = 0; i < n; i++) {
+      this.allies.push(new Ally(this.scene, new THREE.Vector3(p.x + (i - (n - 1) / 2) * 1.15, 0, p.z + 1.6 + (i % 2) * 0.7), {
+        onFx: (p2, k, col) => this.spawnBurst(p2, k, col),
+        onDeath: (al) => { this.spawnBurst(al.pos, 10, 0x8a1a10); this.spawnDecal(al.pos); },
+      }));
+    }
+    return this.allies.length;
+  }
+
+  updateAllies(dt) {
+    if (!this.allies.length) return;
+    for (const a of this.allies) a.update(dt, this.enemies, this.allies, (p) => this.arena.clamp(p));
+    // mayat dibuang setelah animasi tumbang
+    this.allies = this.allies.filter((a) => { if (a.alive || a.deadT < 2.4) return true; a.dispose(); return false; });
+  }
+
+  clearAllies() {
+    this.allies.forEach((a) => a.dispose());
+    this.allies = [];
+    if (this.hud.allyWrap) this.hud.allyWrap.classList.remove('on');
+  }
+
+  /**
+   * PERANG BESAR (runSiege): pengepungan berwaktu. Gelombang datang TERUS selama `seconds` detik permainan
+   * (bukan satu-satu lalu ditunggu habis), kota terbakar, pemanah di gerbang menembak, warga
+   * dievakuasi. Selesai bila waktu habis DAN musuh terakhir tumbang; ditolak bila pemain mati
+   * atau alur dibatalkan (satu _clearReject dengan waitForClear).
+   */
+  runSiege(seconds, groups, opts = {}) {
+    this.siege = {
+      t: seconds, total: seconds, groups, gi: 0, next: 0.4, fireT: 3, archerT: 0.8,
+      archers: opts.archers || [], allyTotal: this.allies.filter((a) => a.alive).length,
+    };
+    this.hud.wave.textContent = this.n(`PERANG BESAR · ${Math.ceil(seconds)} DTK`, `GREAT WAR · ${Math.ceil(seconds)}s`);
+    this.sfx.setTension(3);
+    return new Promise((res, rej) => {
+      let stopped = false;
+      this._clearReject = () => { stopped = true; rej(RUN_ABORTED); };
+      const check = () => {
+        if (stopped) return;
+        if (!this.player.alive) { this._clearReject = null; stopped = true; rej(RUN_ABORTED); return; }
+        const sg = this.siege;
+        const alive = this.enemies.filter((e) => e.alive).length;
+        if (!sg || (sg.t <= 0 && sg.gi >= sg.groups.length && alive === 0)) {
+          this._clearReject = null; stopped = true;
+          setTimeout(() => {
+            this.enemies.filter((e) => !e.alive).forEach((e) => e.dispose());
+            this.enemies = this.enemies.filter((e) => e.alive);
+          }, 2200);
+          res();
+          return;
+        }
+        requestAnimationFrame(check);
+      };
+      check();
+    });
+  }
+
+  updateSiege(dt) {
+    const sg = this.siege;
+    if (!sg) return;
+    const g = dt * (this.timeScale || 1);      // waktu perang mengikuti timeScale (uji otomatis mempercepat)
+    sg.t = Math.max(0, sg.t - g);
+    // gelombang berikutnya dibagi rata atas sisa waktu
+    sg.next -= g;
+    if (sg.next <= 0 && sg.gi < sg.groups.length) {
+      this.spawnAt(sg.groups[sg.gi], 0.3);
+      if (this.onSiegeGroup) this.onSiegeGroup(sg.gi);
+      sg.gi += 1;
+      sg.next = sg.t > 0 ? Math.max(6, sg.t / (sg.groups.length - sg.gi + 1)) : 6;
+      this.shake = Math.min(1, this.shake + 0.3);
+    }
+    // kota terbakar: bara baru tiap beberapa detik (maks. 7, tidak tepat di bawah kaki)
+    sg.fireT -= g;
+    if (sg.fireT <= 0 && this.fires.length < 7) {
+      sg.fireT = 3.5 + Math.random() * 2.5;
+      const p = new THREE.Vector3((Math.random() - 0.5) * 14, 0, (Math.random() - 0.5) * 14 - 2);
+      if (p.distanceTo(this.player.pos) > 2.5) this.spawnFire(p, 9);
+    }
+    // pemanah di gerbang: tiap ~0,9 dtk satu anak panah ke musuh hidup acak dalam jangkauan
+    sg.archerT -= g;
+    if (sg.archerT <= 0 && sg.archers.length) {
+      sg.archerT = 0.9;
+      const cands = this.enemies.filter((e) => e.alive && !e.onWall && e.pos.distanceTo(this.player.pos) < 16);
+      if (cands.length) this.archerShot(sg.archers[Math.floor(Math.random() * sg.archers.length)], cands[Math.floor(Math.random() * cands.length)]);
+    }
+    this.hud.wave.textContent = this.n(`PERANG BESAR · ${Math.ceil(sg.t)} DTK`, `GREAT WAR · ${Math.ceil(sg.t)}s`);
+  }
+
+  endSiege() {
+    this.siege = null;
+    if (this.hud.siegeBar) this.hud.siegeBar.classList.remove('on');
+    if (this.hud.allyWrap) this.hud.allyWrap.classList.remove('on');
+  }
+
+  /** anak panah dari pemanah gerbang: batang kecil yang terbang ~0,3 dtk lalu melukai */
+  archerShot(from, target) {
+    if (!this._arrowGeo) this._arrowGeo = new THREE.BoxGeometry(0.05, 0.05, 0.7);
+    if (!this._arrowMat) this._arrowMat = new THREE.MeshBasicMaterial({ color: 0xe8d8a8, toneMapped: false });
+    const m = new THREE.Mesh(this._arrowGeo, this._arrowMat);
+    const start = new THREE.Vector3(from.x, from.y || 3.2, from.z);
+    m.position.copy(start);
+    this.scene.add(m);
+    const dur = 320 / (this.timeScale || 1);
+    const t0 = performance.now();
+    const end = new THREE.Vector3();
+    const fly = () => {
+      const k = Math.min(1, (performance.now() - t0) / dur);
+      end.copy(target.pos); end.y = 1.0;
+      m.position.lerpVectors(start, end, k);
+      m.lookAt(end);
+      if (k < 1 && target.alive) { requestAnimationFrame(fly); return; }
+      this.scene.remove(m);
+      if (target.alive) {
+        target.takeDamage(8, end.clone().sub(start).setY(0).normalize(), 0, 'light');
+        this.spawnBurst(target.pos, 4, 0xffe0a0);
+      }
+    };
+    fly();
+  }
+
+  // ---------------- noda darah di tanah (kolom 18 bidang; dibuang saat ganti arena) ----------------
+  spawnDecal(pos) {
+    if (!this._decalTex) this._decalTex = decalTexture();
+    if (!this._decalGeo) this._decalGeo = new THREE.PlaneGeometry(1, 1);
+    if (!this._decalMat) this._decalMat = new THREE.MeshBasicMaterial({ map: this._decalTex, transparent: true, depthWrite: false, toneMapped: false, opacity: 0.85 });
+    let d = this.decals[this._decalIdx];
+    if (!d) {
+      d = new THREE.Mesh(this._decalGeo, this._decalMat);
+      d.rotation.x = -Math.PI / 2;
+      d.renderOrder = 1;
+      this.scene.add(d);
+      this.decals[this._decalIdx] = d;
+    }
+    this._decalIdx = (this._decalIdx + 1) % 18;
+    const sc = 0.55 + Math.random() * 0.5;
+    d.visible = true;
+    d.position.set(pos.x, 0.015, pos.z);
+    d.scale.set(sc, sc * 0.8, 1);
+    d.rotation.z = Math.random() * Math.PI;
+  }
+
+  clearDecals() { for (const d of this.decals) d.visible = false; }
+
   // ---------------- spawn helper ----------------
   spawnRadial(list, enterDelay = 0.3) {
     list.forEach(([type, offset], i) => {
@@ -2090,11 +2557,23 @@ export class Game {
     setTimeout(() => el.classList.remove('on'), 2600);
   }
 
+  /**
+   * Selesai bila semua musuh tumbang. Bila pemain mati lebih dulu, promise DITOLAK
+   * (RUN_ABORTED) — sebelumnya alur menunggu selamanya, lalu "bangkit" saat pemain retry:
+   * bos lama muncul di tengah arena baru. Lihat src/runabort.js.
+   */
   waitForClear() {
-    return new Promise((res) => {
+    return new Promise((res, rej) => {
+      let stopped = false;
+      this._clearReject = () => { stopped = true; rej(RUN_ABORTED); };
       const check = () => {
+        if (stopped) return;                       // dibatalkan: hentikan polling
+        if (!this.player.alive) { this._clearReject = null; stopped = true; rej(RUN_ABORTED); return; }
         const alive = this.enemies.filter((e) => e.alive);
         if (alive.length === 0) {
+          this._clearReject = null;
+          stopped = true;
+          // mayat dibuang setelah animasi tumbang selesai
           setTimeout(() => {
             this.enemies.filter((e) => !e.alive).forEach((e) => e.dispose());
             this.enemies = this.enemies.filter((e) => e.alive);

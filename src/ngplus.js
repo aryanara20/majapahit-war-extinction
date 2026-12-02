@@ -43,6 +43,14 @@ export const NG_QUOTES = {
     ID: 'Di pinggir halaman: "Salinan lain berhenti di tengah kalimat, dan tidak pernah dilanjutkan."',
     EN: 'In the margin: "Another copy stops mid-sentence and was never continued."',
   },
+  HJ: {
+    ID: 'Di pinggir halaman: "Salinan lain menulis malam itu cerah, tanpa setetes hujan pun."',
+    EN: 'In the margin: "Another copy says that night was clear, without a single drop of rain."',
+  },
+  VI2: {
+    ID: 'Di pinggir halaman: "Salinan lain menulis kota itu tidak pernah selesai dibangun. Tidak ada yang mencatat siapa yang menghentikannya."',
+    EN: 'In the margin: "Another copy says the city was never finished. Nobody records who stopped building."',
+  },
 };
 
 /** Babak selingan NG+: satu malam hujan yang tidak ada di naskah utama. */

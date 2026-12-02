@@ -7,32 +7,40 @@ export const POSTS = [
   {
     id: 'gerbang',
     name: 'GERBANG UTARA',
+    nameEn: 'THE NORTH GATE',
     sub: 'jalan masuk utama pasukan',
     desc: 'Kalau pintu ini kosong, seluruh rombongan Dharmaputra masuk sekaligus dan menyebar ke halaman.',
+    descEn: 'If this gate stands empty, the whole Dharmaputra company enters at once and spreads through the courtyard.',
     effect: 'Gelombang 1: 1 musuh lebih sedikit',
     effectEn: 'Wave 1: one enemy fewer',
   },
   {
     id: 'pasar',
     name: 'PINTU PASAR',
+    nameEn: 'THE MARKET GATE',
     sub: 'sisi timur, tempat pembakar lewat',
     desc: 'Pintu sempit di balik pasar. Pembakar membawa kendi api lewat sini karena tidak ada yang menghalangi.',
+    descEn: 'A narrow door behind the market. The fire-throwers carry their jars through here because nobody stops them.',
     effect: 'Gelombang 2: 1 pembakar lebih sedikit',
     effectEn: 'Wave 2: one fire-thrower fewer',
   },
   {
     id: 'pendopo',
     name: 'PINTU DALAM',
+    nameEn: 'THE INNER DOOR',
     sub: 'menuju pendopo & singgasana',
     desc: 'Pintu terakhir sebelum ruang raja. Yang lolos dari sini akan berdiri di belakang bos saat ia memanggil bantuan.',
+    descEn: 'The last door before the king\'s chamber. Whoever slips through here stands behind the commander when he calls for help.',
     effect: 'Fase 2 Ra Kuti: hanya 1 pengawal (bukan 2)',
     effectEn: 'Ra Kuti phase 2: only 1 guard (instead of 2)',
   },
   {
     id: 'dapur',
     name: 'LORONG DAPUR',
+    nameEn: 'THE KITCHEN PASSAGE',
     sub: 'jalan pelayan & air',
     desc: 'Celah kecil di belakang. Tidak ada yang menyerang lewat sini — tapi kalau dijaga, ia jadi jalan bagimu untuk menarik napas dan membagi bekal.',
+    descEn: 'A small gap at the back. Nobody attacks through it — but if it is held, it becomes your way to catch your breath and share out rations.',
     effect: 'Pulih +12 darah tiap gelombang',
     effectEn: 'Heal +12 HP every wave',
   },
@@ -97,7 +105,7 @@ export class NightWatch {
       const el = document.createElement('div');
       el.className = 'ccard';
       el.dataset.post = p.id;
-      el.innerHTML = `<b>${p.name}</b><small>${p.desc}</small><em>${lang === 'ID' ? p.effect : p.effectEn}</em>`;
+      el.innerHTML = `<b>${lang === 'ID' ? p.name : p.nameEn}</b><small>${lang === 'ID' ? p.desc : p.descEn}</small><em>${lang === 'ID' ? p.effect : p.effectEn}</em>`;
       el.addEventListener('click', () => {
         const at = this.picked.indexOf(p.id);
         if (at >= 0) {

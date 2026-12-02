@@ -1,15 +1,17 @@
 {
   "name": "majapahit-war-extinction",
   "version": "0.1.0",
-  "description": "Majapahit: War & Extinction — greybox Babak I (arena action)",
-  "main": "index.js",
+  "description": "Majapahit: War & Extinction — arena action naratif 3D pixel, Babak I–IX (Vite + Three.js)",
   "directories": {
     "doc": "docs"
   },
   "scripts": {
     "dev": "vite",
     "build": "vite build && cp dist/index.html greybox-babak-1.html",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:unit": "node --test test/unit/*.test.mjs",
+    "test:flow": "node --import ./test/headless/register.mjs --test --test-concurrency=1 test/headless/flow.test.mjs",
+    "test": "npm run test:unit && npm run test:flow"
   },
   "keywords": [],
   "author": "",

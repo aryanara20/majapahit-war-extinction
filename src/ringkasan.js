@@ -5,12 +5,13 @@
 const LABEL = {
   ID: {
     title: 'YANG KAU TINGGALKAN',
-    sub: 'Sembilan babak, tujuh keputusan. Tidak ada satu pun yang mengubah sejarah — semuanya mengubah siapa yang selamat dan apa yang dikenang.',
+    sub: 'Sembilan babak, tujuh keputusan, satu kota. Tidak ada satu pun yang mengubah sejarah — semuanya mengubah siapa yang selamat dan apa yang dikenang.',
     rows: {
       court: 'PENJABATAN (1295)',
       plan: 'RENCANA PERANG (1316)',
       guard: 'PENJAGAAN ISTANA (1319)',
       karta: 'PEMBANGUNAN KOTA (1331)',
+      kota: 'KOTA YANG DIBANGUN (1334–1350)',
       protokol: 'SIKAP DI BUBAT (1357)',
       surat: 'SURAT YANG DIBAWA (1404)',
       arsip: 'YANG DISELAMATKAN (1478)',
@@ -29,6 +30,7 @@ const LABEL = {
       upacara: 'Yang kau tinggalkan adalah upacara: cara menyambut orang asing tanpa menghina mereka.',
       surat: 'Yang kau tinggalkan adalah surat: satu cap yang membuat orang percaya perintahnya sah.',
       jejak: 'Yang kau tinggalkan adalah jejak: tidak ada yang lengkap, tetapi cukup untuk menuntun orang kembali.',
+      kota: 'Yang kau tinggalkan adalah kota: jalan-jalan yang kau buat masih dipakai orang untuk pulang, lama setelah kerajaannya tiada.',
     },
     verdicts: [
       [2, 'Hampir tidak ada yang tinggal. Catatan ini hanya menyebut nama kota.'],
@@ -39,12 +41,13 @@ const LABEL = {
   },
   EN: {
     title: 'WHAT YOU LEFT BEHIND',
-    sub: 'Nine chapters, seven decisions. None of them changed history — all of them changed who survived and what was remembered.',
+    sub: 'Nine chapters, seven decisions, one city. None of them changed history — all of them changed who survived and what was remembered.',
     rows: {
       court: 'APPOINTMENTS (1295)',
       plan: 'WAR PLAN (1316)',
       guard: 'PALACE WATCH (1319)',
       karta: 'CITY WORKS (1331)',
+      kota: 'THE CITY BUILT (1334–1350)',
       protokol: 'STANCE AT BUBAT (1357)',
       surat: 'THE LETTER CARRIED (1404)',
       arsip: 'WHAT WAS SAVED (1478)',
@@ -63,6 +66,7 @@ const LABEL = {
       upacara: 'What you left behind is a ceremony: how to receive strangers without insulting them.',
       surat: 'What you left behind is a letter: one seal that made an order believed.',
       jejak: 'What you left behind is a trail: nothing complete, but enough to lead someone back.',
+      kota: 'What you left behind is a city: the roads you laid are still the ones people take home, long after the kingdom is gone.',
     },
     verdicts: [
       [2, 'Almost nothing is left. This record names a city, and little else.'],
@@ -118,6 +122,9 @@ export function survivorsOf(g) {
   if (g.suratPick === 'barat') n += 1;
   if (g.suratPick === 'bakar') n -= 1;
   if (g.arsipPick === 'silsilah') n += 1;        // nama keluarga diingat
+  // kota yang dibangun di 1334–1350: kota yang hidup menyimpan lebih banyak orang saat jatuh
+  if (g.buildPicks && g.buildPicks.tier === 0) n += 1;
+  if (g.buildPicks && g.buildPicks.tier === 3) n -= 1;
   return Math.max(0, Math.min(9, n));
 }
 
@@ -126,6 +133,7 @@ export function legacyOf(g) {
   const labor = (g.kartaPicks && g.kartaPicks.labor) || {};
   if (g.arsipPick === 'silsilah') return 'nama';
   if (g.arsipPick === 'prasasti') return 'batu';
+  if (g.buildPicks && g.buildPicks.tier === 0 && (g.buildPicks.counts.candi || 0) >= 1) return 'kota';
   if (g.arsipPick === 'pajak') return 'angka';
   if (g.guardPosts && g.guardPosts.length >= 3) return 'penjagaan';
   if ((labor.kanal || 0) > 0) return 'air';
@@ -148,6 +156,9 @@ export class Ringkasan {
   }
 
   text(lang) { return LABEL[lang] || LABEL.ID; }
+
+  /** nama seragam dengan adegan lain (Court.open, WarMap.open, ...) — dipakai Game.openScene */
+  open(lang = 'ID') { return this.show(lang); }
 
   show(lang = 'ID') {
     const g = this.g;
@@ -176,6 +187,7 @@ export class Ringkasan {
       const tax = v.tax[g.kartaPicks.tax] || g.kartaPicks.tax;
       rows.push([t.rows.karta, `${labor} · ${lang === 'ID' ? 'pajak' : 'tax'} ${tax}`]);
     }
+    if (g.buildPicks) rows.push([t.rows.kota, `${lang === 'ID' ? g.buildPicks.name : g.buildPicks.nameEn} · ${g.buildPicks.makmur}`]);
     if (g.protokolPick) rows.push([t.rows.protokol, v.protokol[g.protokolPick] || g.protokolPick]);
     if (g.suratPick) rows.push([t.rows.surat, v.surat[g.suratPick] || g.suratPick]);
     if (g.arsipPick) rows.push([t.rows.arsip, v.arsip[g.arsipPick] || g.arsipPick]);

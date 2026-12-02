@@ -781,6 +781,40 @@ export const SCENES = {
       { who: 'ARCHIVE KEEPER', role: 'Chancery of Trowulan', text: 'That is enough, Suta. A kingdom can be lost. Its name cannot.' },
     ],
   },
+  // ---- BABAK VI · BAGIAN 2: MEMBANGUN TROWULAN (1334–1350) ----
+  buildIntro: {
+    ID: [
+      { who: 'GAJAH MADA', role: 'Mahapatih Amangkubhumi', text: 'Selama seratus tahun keluargamu menghitung musuh. Sekarang hitungkan aku sesuatu yang lain: berapa orang yang bisa tinggal di kota ini.' },
+      { who: 'BAGUS WIRA', role: 'Kepala Balai Pekerjaan', text: 'Dan kalau aku salah menghitung?' },
+      { who: 'GAJAH MADA', role: 'Mahapatih Amangkubhumi', text: 'Maka yang mati bukan prajurit. Warga. Mulai dari air; sisanya bisa menunggu.' },
+      { who: 'BAGUS WIRA', role: 'Kepala Balai Pekerjaan', text: 'Lima tahun.' },
+      { who: 'GAJAH MADA', role: 'Mahapatih Amangkubhumi', text: 'Lima tahun. Setelah itu aku punya perang lain untukmu.' },
+    ],
+    EN: [
+      { who: 'GAJAH MADA', role: 'Mahapatih Amangkubhumi', text: 'For a hundred years your family counted enemies. Now count something else for me: how many people can live in this city.' },
+      { who: 'BAGUS WIRA', role: 'Keeper of the Works', text: 'And if I count wrong?' },
+      { who: 'GAJAH MADA', role: 'Mahapatih Amangkubhumi', text: 'Then it is not soldiers who die. It is citizens. Start with the water; the rest can wait.' },
+      { who: 'BAGUS WIRA', role: 'Keeper of the Works', text: 'Five years.' },
+      { who: 'GAJAH MADA', role: 'Mahapatih Amangkubhumi', text: 'Five years. After that I have another war for you.' },
+    ],
+  },
+
+  // ---- BABAK IX: PERANG BESAR (1478) ----
+  siegeStart: {
+    ID: [
+      { who: 'PRAJURIT TUA', role: 'Bhayangkara', text: 'Kami masih di sini. Tidak banyak — tapi cukup untuk satu malam.' },
+      { who: 'SUTA WIRA', role: 'Bhayangkara', text: 'Warga dulu. Keluarkan mereka lewat gerbang selatan; aku pegang jalan ini.' },
+      { who: 'PRAJURIT TUA', role: 'Bhayangkara', text: 'Dan kalau mereka datang serentak?' },
+      { who: 'SUTA WIRA', role: 'Bhayangkara', text: 'Maka kita mati serentak. Gerak.' },
+    ],
+    EN: [
+      { who: 'OLD SOLDIER', role: 'Bhayangkara', text: 'We are still here. Not many — but enough for one night.' },
+      { who: 'SUTA WIRA', role: 'Bhayangkara', text: 'The civilians first. Get them out through the south gate; I hold this road.' },
+      { who: 'OLD SOLDIER', role: 'Bhayangkara', text: 'And if they all come at once?' },
+      { who: 'SUTA WIRA', role: 'Bhayangkara', text: 'Then we die at once. Move.' },
+    ],
+  },
+
 };
 
 // ---------- pengendali UI dialog ----------
@@ -789,7 +823,6 @@ export class Dialogue {
     this.screen = el.screen;
     this.nameEl = el.name;
     this.textEl = el.text;
-    this.boxEl = el.box;
     this.lines = [];
     this.idx = 0;
     this.typed = 0;
@@ -797,7 +830,17 @@ export class Dialogue {
     this.typing = false;
     this.onDone = null;
     this.lang = 'ID';
-    this.boxEl.addEventListener('click', () => this.advance());
+    // Satu listener di layar penuh: klik di mana pun (bukan hanya kotak) melanjutkan.
+    // Hanya satu — listener ganda membuat satu klik melompati dua baris.
+    this.screen.addEventListener('click', () => this.advance());
+  }
+
+  /** tutup paksa tanpa memanggil onDone (dipakai saat alur dibatalkan) */
+  cancel() {
+    clearInterval(this._iv);
+    this.typing = false;
+    this.screen.classList.remove('on');
+    this.onDone = null;
   }
 
   play(sceneKey, lang, onDone) {

@@ -84,7 +84,7 @@ export class Teater {
       await g.enterArena(sc.kind);
       const steps = [{ fade: 1, fadeDur: 0.7 }, { cam: { x: 0, y: 7.2, z: 12, lx: 0, ly: 1.7, lz: -1, dur: 0.8 } }, { fade: 0, fadeDur: 0.8 }];
       sc.lines.forEach((ln) => steps.push({ narration: LANG.current === 'ID' ? ln.ID : ln.EN, hold: 3.4 }));
-      steps.push({ fade: 1, fadeDur: 0.45 }, { banner: { ...g.ban(sc.key), dur: 2600 } });
+      steps.push({ fade: 1, fadeDur: 0.45 }, { banner: { ...g.ban(sc.key, false), dur: 2600 } });   // menonton ≠ memainkan: jangan tandai kemajuan
       await g.cutscene.play(steps);
       await g.wait(180);
     }

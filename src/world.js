@@ -43,6 +43,47 @@ const flat = (color, opts = {}) => new THREE.MeshLambertMaterial({ color, flatSh
 export const ARENA_KINDS = ['hutan', 'gerbang', 'pantai', 'alun', 'sawah', 'pejarakan', 'istana', 'sadeng', 'bubat', 'paregreg', 'sirna', 'hujan'];
 
 /**
+ * CAHAYA & LANGIT per arena. Sebelumnya semua arena memakai cahaya yang sama (siang cerah);
+ * sekarang tiap arena punya jam dan cuacanya sendiri: senja jingga di Gerbang Kediri, bulan
+ * merah di atas istana yang terbakar, matahari tertutup asap di Trowulan 1478.
+ * sky: [zenith, horizon]; sunDisc: piringan matahari/bulan (null = tertutup awan) atau {color,x,y,z,size}.
+ */
+const LIGHT = {
+  hutan:     { hemiSky: 0xa8c4a0, hemiGround: 0x3a3320, hemiI: 1.15, sunColor: 0xffe6b8, sunI: 1.95, rimColor: 0x6a8fa3, rimI: 0.75, sunPos: [-9, 14, 8],  sky: ['#5f90b0', '#dccba6'], sunDisc: { color: 0xfff0c8, x: -40, y: 28, z: -56, size: 15 } },
+  gerbang:   { hemiSky: 0xd9a878, hemiGround: 0x3a2416, hemiI: 1.10, sunColor: 0xffb070, sunI: 2.10, rimColor: 0x7a5a6a, rimI: 0.60, sunPos: [-14, 8, 6],  sky: ['#7a3a4a', '#f0a868'], sunDisc: { color: 0xffd9a0, x: -50, y: 10, z: -60, size: 22 } },
+  pantai:    { hemiSky: 0x9aa0c8, hemiGround: 0x2e2a3a, hemiI: 1.10, sunColor: 0xc8b8e0, sunI: 1.50, rimColor: 0x5a7aa8, rimI: 0.90, sunPos: [10, 10, -6],  sky: ['#3f4a86', '#d08a8a'], sunDisc: { color: 0xffe0c0, x: 48, y: 8, z: -58, size: 18 } },
+  alun:      { hemiSky: 0xd8c8a8, hemiGround: 0x3a2e20, hemiI: 1.20, sunColor: 0xffe0b0, sunI: 2.00, rimColor: 0x6a8fa3, rimI: 0.70, sunPos: [-9, 16, 8],  sky: ['#78a8c0', '#e8d8b0'], sunDisc: { color: 0xfff4d0, x: -30, y: 34, z: -55, size: 14 } },
+  sawah:     { hemiSky: 0xb8c8a0, hemiGround: 0x3a3a20, hemiI: 1.20, sunColor: 0xfff0c0, sunI: 2.00, rimColor: 0x6a8fa3, rimI: 0.70, sunPos: [8, 14, 10],  sky: ['#6a98b8', '#e8e0b8'], sunDisc: { color: 0xffffe0, x: 36, y: 30, z: -56, size: 13 } },
+  pejarakan: { hemiSky: 0xd8c0a0, hemiGround: 0x3a2a1a, hemiI: 1.15, sunColor: 0xffd8a0, sunI: 2.05, rimColor: 0x7a6a8a, rimI: 0.65, sunPos: [12, 15, 4],  sky: ['#88a8c0', '#e8d0a8'], sunDisc: { color: 0xfff8e0, x: 44, y: 30, z: -54, size: 13 } },
+  istana:    { hemiSky: 0xc08868, hemiGround: 0x2a1410, hemiI: 1.05, sunColor: 0xff9a60, sunI: 1.90, rimColor: 0x8a4a3a, rimI: 0.70, sunPos: [-6, 12, -4], sky: ['#1e1424', '#a04a30'], sunDisc: { color: 0xe8c8a0, x: 30, y: 32, z: -58, size: 10 } },
+  sadeng:    { hemiSky: 0xc0ccc0, hemiGround: 0x3a3a30, hemiI: 1.15, sunColor: 0xf0f0e0, sunI: 1.70, rimColor: 0x6a8fa3, rimI: 0.80, sunPos: [-10, 14, 8], sky: ['#7a98a8', '#dcdccc'], sunDisc: null },
+  bubat:     { hemiSky: 0xe0d4b8, hemiGround: 0x4a3a28, hemiI: 1.25, sunColor: 0xfff0d0, sunI: 2.20, rimColor: 0x6a8fa3, rimI: 0.65, sunPos: [4, 18, 6],  sky: ['#68a0c8', '#f0e8d0'], sunDisc: { color: 0xffffff, x: 10, y: 44, z: -50, size: 12 } },
+  paregreg:  { hemiSky: 0xa0a8b8, hemiGround: 0x2a2a30, hemiI: 1.10, sunColor: 0xd0d8e0, sunI: 1.45, rimColor: 0x506a8a, rimI: 0.85, sunPos: [-8, 14, 6],  sky: ['#3e4a5e', '#8a94a0'], sunDisc: null },
+  sirna:     { hemiSky: 0xc89060, hemiGround: 0x20100c, hemiI: 1.00, sunColor: 0xff8a50, sunI: 1.60, rimColor: 0x6a3a2a, rimI: 0.80, sunPos: [8, 7, -6],   sky: ['#3a1a14', '#d08a40'], sunDisc: { color: 0xffb070, x: 36, y: 9, z: -58, size: 20 } },
+  hujan:     { hemiSky: 0x8090a8, hemiGround: 0x20242c, hemiI: 1.00, sunColor: 0xa8b8d0, sunI: 0.90, rimColor: 0x506080, rimI: 0.90, sunPos: [-6, 14, 8],  sky: ['#2a3444', '#6a7a8a'], sunDisc: null },
+};
+
+/** tekstur air 16×16: dasar terang (diwarnai material) + garis gelombang; digeser tiap frame */
+function waterTile() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 16;
+  const g = c.getContext('2d');
+  g.fillStyle = '#b4c4cc'; g.fillRect(0, 0, 16, 16);
+  g.fillStyle = '#ffffff';
+  for (let y = 1; y < 16; y += 4) g.fillRect((y * 3) % 16, y, 6, 1);
+  g.fillStyle = '#8ea4b0';
+  for (let y = 3; y < 16; y += 4) g.fillRect((y * 5 + 4) % 16, y, 4, 1);
+  return c;
+}
+
+const WEATHER = {
+  istana: 'ember', sirna: 'ember', bubat: 'ash', paregreg: 'ash',
+  hutan: 'leaf', sadeng: 'leaf', sawah: 'leaf',
+  pantai: 'dust', pejarakan: 'dust', gerbang: 'dust', alun: 'dust',
+};
+const WEATHER_COLOR = { ember: 0xff8a30, ash: 0xc8b8a0, leaf: 0x8aa84a, dust: 0xd8c8a0 };
+
+/**
  * Bangun arena. Setiap arena punya: group (dibuang saat ganti arena),
  * fungsi clamp(pos) untuk batas, tighten() untuk menyempit, extinguish() untuk memadamkan obor.
  */
@@ -51,11 +92,13 @@ export function buildArena(scene, camera = null, kind = 'hutan') {
   scene.add(g);
 
   // ---------------- cahaya (masuk ke group agar ikut terbuang) ----------------
-  const hemi = new THREE.HemisphereLight(0x9fb4bd, 0x3a2f20, 1.15);
+  // warna & arah cahaya mengikuti jam/cuaca arena (LIGHT), bukan satu siang cerah untuk semua
+  const LP = LIGHT[kind] || LIGHT.hutan;
+  const hemi = new THREE.HemisphereLight(LP.hemiSky, LP.hemiGround, LP.hemiI);
   g.add(hemi);
 
-  const sun = new THREE.DirectionalLight(0xffdcb4, 1.95);
-  sun.position.set(-9, 14, 8);
+  const sun = new THREE.DirectionalLight(LP.sunColor, LP.sunI);
+  sun.position.set(LP.sunPos[0], LP.sunPos[1], LP.sunPos[2]);
   sun.castShadow = true;
   sun.shadow.mapSize.set(512, 512);
   sun.shadow.camera.left = -22;
@@ -66,7 +109,7 @@ export function buildArena(scene, camera = null, kind = 'hutan') {
   sun.shadow.bias = -0.002;
   g.add(sun);
 
-  const rim = new THREE.DirectionalLight(0x6a8fa3, 0.75);
+  const rim = new THREE.DirectionalLight(LP.rimColor, LP.rimI);
   rim.position.set(8, 6, -10);
   g.add(rim);
 
@@ -130,6 +173,94 @@ export function buildArena(scene, camera = null, kind = 'hutan') {
   else buildGerbang({ g, rnd, allBB, flameTex, style2: 0xb04a30, state, camera });
 
   if (kind === 'hujan') ground.material.color.setHex(0x4e4a3a);
+
+  // intensitas dasar untuk padam/nyala obor & kilat (sebelumnya angka tetap 1.15/1.95/0.75)
+  state.baseHemi = LP.hemiI; state.baseSun = LP.sunI; state.baseRim = LP.rimI;
+
+  // ================= LANGIT: kubah gradien + piringan matahari/bulan =================
+  // Latar sebelumnya warna polos. Kubah ini memberi cakrawala; fog=false supaya tidak tertelan kabut.
+  {
+    const R = 78;
+    const geo = new THREE.SphereGeometry(R, 24, 12);
+    const cTop = new THREE.Color(LP.sky[0]), cHor = new THREE.Color(LP.sky[1]);
+    const cBot = cHor.clone().multiplyScalar(0.5);
+    const pos = geo.attributes.position;
+    const col = new Float32Array(pos.count * 3);
+    const tmp = new THREE.Color();
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i) / R;
+      if (y >= 0) tmp.copy(cHor).lerp(cTop, Math.pow(Math.min(1, y * 1.7), 0.75));
+      else tmp.copy(cHor).lerp(cBot, Math.min(1, -y * 3));
+      col[i * 3] = tmp.r; col[i * 3 + 1] = tmp.g; col[i * 3 + 2] = tmp.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    const sky = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      vertexColors: true, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false,
+    }));
+    sky.renderOrder = -10;
+    g.add(sky);
+    state.sky = sky;
+    if (LP.sunDisc) {
+      const disc = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture('rgba(255,255,255,1)', 'rgba(255,255,255,0)'), color: LP.sunDisc.color,
+        transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, fog: false, toneMapped: false,
+      }));
+      disc.position.set(LP.sunDisc.x, LP.sunDisc.y, LP.sunDisc.z);
+      disc.scale.set(LP.sunDisc.size, LP.sunDisc.size, 1);
+      g.add(disc);
+    }
+  }
+
+
+  // ================= AIR beranimasi: tekstur gelombang digeser, permukaan naik-turun pelan =================
+  if (state.water) {
+    if (!state.water.material.map) {
+      state.water.material.map = pixTex(waterTile(), 26);
+      state.water.material.needsUpdate = true;
+    }
+    state.waterY = state.water.position.y;
+  }
+
+  // ================= CUACA per arena =================
+  // bara naik (istana/sirna), abu jatuh pelan (bubat/paregreg), daun (hutan/sadeng/sawah), debu (panas & kering)
+  const wk = WEATHER[kind];
+  if (wk) {
+    const N = wk === 'leaf' ? 70 : 160;
+    const bg = new THREE.BufferGeometry();
+    const pa = new Float32Array(N * 3);
+    const seeds = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      pa[i * 3] = (rnd() - 0.5) * 34;
+      pa[i * 3 + 1] = rnd() * 9;
+      pa[i * 3 + 2] = (rnd() - 0.5) * 30 - 2;
+      seeds[i] = rnd() * 100;
+    }
+    bg.setAttribute('position', new THREE.BufferAttribute(pa, 3));
+    const mat = new THREE.PointsMaterial({
+      map: glowTexture('rgba(255,255,255,0.95)', 'rgba(255,255,255,0)'),
+      color: WEATHER_COLOR[wk], size: wk === 'leaf' ? 0.26 : 0.13, transparent: true,
+      opacity: wk === 'ember' ? 0.95 : 0.55, depthWrite: false,
+      blending: wk === 'ember' ? THREE.AdditiveBlending : THREE.NormalBlending, sizeAttenuation: true, toneMapped: false,
+    });
+    const pts = new THREE.Points(bg, mat);
+    pts.frustumCulled = false;
+    g.add(pts);
+    state.weather = { kind: wk, mesh: pts, seeds, base: pa.slice(0), n: N };
+  }
+
+  // ================= ASAP: kolom gelap di belakang arena yang terbakar =================
+  if (kind === 'sirna' || kind === 'istana') {
+    const st = glowTexture('rgba(40,30,26,0.6)', 'rgba(40,30,26,0)');
+    const cols = [];
+    for (let i = 0; i < 7; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: st, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false }));
+      sp.position.set(-18 + rnd() * 36, 6 + rnd() * 4, -20 - rnd() * 10);
+      sp.scale.set(6 + rnd() * 4, 10 + rnd() * 6, 1);
+      g.add(sp);
+      cols.push({ sp, seed: rnd() * 8, x: sp.position.x });
+    }
+    state.smoke = cols;
+  }
 
   // ================= PAS CINEMATIC: halo obor & debu =================
   // 1) halo: setiap obor mendapat satu bidang additive, jadi cahayanya terlihat
@@ -321,8 +452,8 @@ export function buildArena(scene, camera = null, kind = 'hutan') {
       }
       // cahaya global meredup seiring obor padam
       const frac = state.outCount / Math.max(1, state.torches.length);
-      hemi.intensity = 1.15 - frac * 0.42;
-      sun.intensity = 1.95 - frac * 0.55;
+      hemi.intensity = state.baseHemi - frac * 0.42;
+      sun.intensity = state.baseSun - frac * 0.55;
       return state.outCount;
     },
 
@@ -334,8 +465,8 @@ export function buildArena(scene, camera = null, kind = 'hutan') {
         if (tr.glow) tr.glow.visible = true;
       });
       state.outCount = 0;
-      hemi.intensity = 1.15;
-      sun.intensity = 1.95;
+      hemi.intensity = state.baseHemi;
+      sun.intensity = state.baseSun;
     },
 
     update(t, dt = 0.016) {
@@ -386,6 +517,50 @@ export function buildArena(scene, camera = null, kind = 'hutan') {
         pos.needsUpdate = true;
       }
 
+      // ------- air: gelombang bergeser, permukaan bergoyang pelan -------
+      if (state.water) {
+        const m = state.water.material;
+        if (m.map) { m.map.offset.x = (t * 0.012) % 1; m.map.offset.y = (t * 0.02) % 1; }
+        state.water.position.y = state.waterY + Math.sin(t * 1.1) * 0.03;
+      }
+
+      // ------- cuaca: bara naik, daun & abu jatuh, debu merayap -------
+      if (state.weather) {
+        const w = state.weather;
+        const pos = w.mesh.geometry.attributes.position;
+        const a = pos.array, b = w.base;
+        for (let i = 0; i < w.n; i++) {
+          const sd = w.seeds[i], o = i * 3;
+          if (w.kind === 'ember') {
+            a[o] = b[o] + Math.sin(t * 1.3 + sd) * 0.5;
+            a[o + 1] = (t * 1.1 + sd * 3) % 9;
+            a[o + 2] = b[o + 2] + Math.cos(t * 1.1 + sd) * 0.5;
+          } else if (w.kind === 'leaf') {
+            a[o] = b[o] + Math.sin(t * 1.1 + sd) * 1.1;
+            a[o + 1] = 8 - ((t * 0.6 + sd * 4) % 8);
+            a[o + 2] = b[o + 2] + Math.cos(t * 0.7 + sd) * 0.5;
+          } else {
+            const vx = (b[o] + t * (w.kind === 'ash' ? 0.5 : 0.9) + sd);
+            a[o] = ((vx % 34) + 34) % 34 - 17;
+            a[o + 1] = 8 - ((t * (w.kind === 'ash' ? 0.22 : 0.12) + sd * 7) % 8);
+            a[o + 2] = b[o + 2] + Math.sin(t * 0.4 + sd) * 0.6;
+          }
+        }
+        pos.needsUpdate = true;
+      }
+
+      // ------- asap: naik, membesar, memudar, lalu muncul lagi di bawah -------
+      if (state.smoke) {
+        for (const c of state.smoke) {
+          const k = (t * 0.35 + c.seed) % 8;
+          c.sp.position.y = 5 + k;
+          c.sp.position.x = c.x + Math.sin(t * 0.25 + c.seed) * 1.2 + k * 0.4;
+          c.sp.material.opacity = 0.5 * (1 - k / 8);
+          const sc = 7 + k * 0.9;
+          c.sp.scale.set(sc, sc * 1.6, 1);
+        }
+      }
+
       // ------- hujan: butir air jatuh, lalu dibungkus ke atas -------
       if (state.rain) {
         const pos = state.rain.mesh.geometry.attributes.position;
@@ -420,9 +595,9 @@ export function buildArena(scene, camera = null, kind = 'hutan') {
           k.pulse = Math.max(0, k.pulse - dt * 3.4);
           const p = k.pulse * k.pulse;
           k.light.intensity = p * 3.2;
-          k.rim.intensity = 0.75 + p * 2.2;
-          k.hemi.intensity = 1.15 + p * 0.6;
-          if (k.pulse === 0) { k.light.intensity = 0; k.rim.intensity = 0.75; k.hemi.intensity = 1.15; }
+          k.rim.intensity = state.baseRim + p * 2.2;
+          k.hemi.intensity = state.baseHemi + p * 0.6;
+          if (k.pulse === 0) { k.light.intensity = 0; k.rim.intensity = state.baseRim; k.hemi.intensity = state.baseHemi; }
         }
       }
 
@@ -972,7 +1147,7 @@ function buildAlun({ g, rnd, allBB, flameTex, state, camera }) {
     const t = brickBase.clone(); t.needsUpdate = true;
     t.wrapS = t.wrapT = THREE.RepeatWrapping;
     t.repeat.set(Math.max(1, Math.max(w, d) / 2.2), Math.max(1, h / 2.2));
-    t.magFilter = THREE.MinimalFilter || THREE.NearestFilter;
+    t.magFilter = THREE.NearestFilter;      // (MinimalFilter tidak ada di three r169 — warning build)
     t.minFilter = THREE.NearestFilter;
     const m = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshLambertMaterial({ map: t, color: 0xffffff }));
     m.position.set(x, y, z);

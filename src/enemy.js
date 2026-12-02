@@ -1,10 +1,11 @@
 // src/enemy.js — prajurit Kediri, pemanah (bisa di atas tembok), dan perwira/tumenggung
 import * as THREE from 'three';
-import { buildFighter, poseFighter } from './characters.js';
+import { buildFighter, poseFighter, disposeFighter, BOSS_TYPES } from './characters.js';
 
 // Nilai timing sudah dipoles: windup lebih pendek, jeda lebih rapat,
 // tapi damage per pukulan sedikit diturunkan agar yang membunuh adalah tekanan, bukan angka.
-const PARAMS = {
+// (diekspor untuk uji unit; Enemy menyalinnya per instance — lihat constructor)
+export const PARAMS = {
   soldier: { hp: 34, dmg: 8, speed: 2.6, reach: 1.95, windup: 0.42, recover: 0.38, cool: 0.72, aggro: 26, r: 0.42 },
   archer: { hp: 22, dmg: 7, speed: 2.25, reach: 8.5, windup: 0.85, recover: 0.5, cool: 1.8, aggro: 30, r: 0.4, ranged: true },
   boss: { hp: 210, dmg: 13, speed: 3.0, reach: 2.45, windup: 0.5, recover: 0.34, cool: 0.62, aggro: 40, r: 0.55 },
@@ -13,7 +14,6 @@ const PARAMS = {
   yuanboss: { hp: 260, dmg: 15, speed: 2.95, reach: 2.5, windup: 0.46, recover: 0.3, cool: 0.55, aggro: 42, r: 0.58, armored: true },
   // prajurit bertombak panjang: menyerang dengan menerjang lurus
   lancer: { hp: 38, dmg: 13, speed: 2.45, reach: 3.0, windup: 0.62, recover: 0.55, cool: 1.05, aggro: 30, r: 0.44, dash: true },
-  ranggalawe: { hp: 240, dmg: 16, speed: 3.05, reach: 2.55, windup: 0.44, recover: 0.3, cool: 0.52, aggro: 45, r: 0.6 },
   // pemberontak Tuban (bukanigre Majapahit — seragam hijau lumut)
   rebel: { hp: 38, dmg: 9, speed: 2.9, reach: 2.0, windup: 0.42, recover: 0.36, cool: 0.7, aggro: 28, r: 0.44 },
   // penunggang kuda: lari cepat lalu MENYERANG LURUS (wajib elak menyamping)
@@ -64,9 +64,13 @@ let uid = 0;
 
 export class Enemy {
   constructor(scene, type, position, opts = {}) {
-    this.type = type;
-    this.p = PARAMS[type];
-    this.rig = buildFighter(type);
+    // jenis tak dikenal → prajurit biasa (bukan crash di sprite)
+    this.type = PARAMS[type] ? type : 'soldier';
+    // SALINAN parameter: fase 2 bos menulis ke this.p (windup/cool/speed).
+    // Tanpa salinan, perubahan itu menempel di PARAMS bersama → bos berikutnya
+    // (termasuk saat retry) langsung mulai dengan statistik fase 2.
+    this.p = { ...PARAMS[this.type] };
+    this.rig = buildFighter(this.type);
     this.rig.root.position.copy(position);
     scene.add(this.rig.root);
 
@@ -108,11 +112,7 @@ export class Enemy {
 
   get pos() { return this.rig.root.position; }
   get alive() { return !this.dead; }
-  get isBoss() {
-    return this.type === 'boss' || this.type === 'yuanboss' || this.type === 'ranggalawe'
-      || this.type === 'nambi' || this.type === 'kuti' || this.type === 'ksadeng'
-      || this.type === 'tandang' || this.type === 'komandan' || this.type === 'terakhir';
-  }
+  get isBoss() { return BOSS_TYPES.has(this.type); }
 
   takeDamage(dmg, dir, push = 1, kind = 'light') {
     if (this.dead) return;
@@ -449,7 +449,9 @@ export class Enemy {
 
   dispose() {
     this.scene.remove(this.rig.root);
-    this.arrows.forEach((a) => { this.scene.remove(a.mesh); a.mesh.geometry.dispose(); });
+    disposeFighter(this.rig);          // material sprite & bayangan (geometri dibagi)
+    this.arrows.forEach((a) => { this.scene.remove(a.mesh); a.mesh.geometry.dispose(); a.mesh.material.dispose(); });
+    this.arrows = [];
   }
 }
 
@@ -457,16 +459,17 @@ function orientationTo(p) {
   return Math.atan2(-p.x, -p.z);
 }
 
+const _sep = new THREE.Vector3();
 /** gaya pemisahan sederhana antar unit */
 export function separationFor(e, all) {
   const v = new THREE.Vector3();
   for (const o of all) {
     if (o === e || !o.alive) continue;
-    const d = new THREE.Vector3().subVectors(e.pos, o.pos).setY(0);
-    const dist = d.length();
+    _sep.subVectors(e.pos, o.pos).setY(0);
+    const dist = _sep.length();
     const min = e.p.r + o.p.r;
     if (dist > 0.001 && dist < min) {
-      v.addScaledVector(d.normalize(), (min - dist) * 3.4);
+      v.addScaledVector(_sep.normalize(), (min - dist) * 3.4);
     }
   }
   return v;

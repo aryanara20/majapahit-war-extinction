@@ -6,24 +6,30 @@ export const PLANS = [
   {
     id: 'pejarakan',
     name: 'PEJARAKAN DULU',
+    nameEn: 'PEJARAKAN FIRST',
     sub: 'seperti tertulis dalam catatan perang',
     desc: 'Hancurkan benteng luar di Pejarakan, lalu Ganding, baru kepung Lamajang. Lambat, tetapi pasukanmu tidak pernah ditikam dari belakang.',
+    descEn: 'Raze the outer fort at Pejarakan, then Ganding, then surround Lamajang. Slow, but your troops are never stabbed in the back.',
     effect: 'Gelombang 1: 1 musuh lebih sedikit · Darah Nambi +10% (pasukan intinya utuh)',
     effectEn: 'Wave 1: one enemy fewer · Nambi +10% HP (his core troops are intact)',
   },
   {
     id: 'ganding',
     name: 'GANDING DULU',
+    nameEn: 'GANDING FIRST',
     sub: 'memotong jalan mundur',
     desc: 'Serang Ganding lebih dulu agar Nambi tidak bisa mundur ke selatan. Pejarakan akan menyerang sayapmu saat kau sibuk.',
+    descEn: 'Strike Ganding first so Nambi cannot retreat south. Pejarakan will hit your flank while you are busy.',
     effect: 'Gelombang 2: +1 pemanah di menara · Darah Nambi −15% (ia terkejut)',
     effectEn: 'Wave 2: +1 tower archer · Nambi −15% HP (caught off guard)',
   },
   {
     id: 'kepung',
     name: 'KEPUNG LAMAJANG',
+    nameEn: 'BESIEGE LAMAJANG',
     sub: 'tanpa membereskan benteng luar',
     desc: 'Langsung kepung pusatnya. Semua orang Lamajang akan bertahan sampai mati — dan mereka punya cukup alasan untuk itu.',
+    descEn: 'Go straight for the centre. Every man in Lamajang will fight to the death — and they have reason enough.',
     effect: 'Tiap gelombang +1 musuh · Darah Nambi −30%',
     effectEn: 'Every wave: +1 enemy · Nambi −30% HP',
   },
@@ -90,7 +96,7 @@ export class WarMap {
       const el = document.createElement('div');
       el.className = 'ccard';
       el.dataset.plan = p.id;
-      el.innerHTML = `<b>${p.name}</b><small>${p.desc}</small><em>${lang === 'ID' ? p.effect : p.effectEn}</em>`;
+      el.innerHTML = `<b>${lang === 'ID' ? p.name : p.nameEn}</b><small>${lang === 'ID' ? p.desc : p.descEn}</small><em>${lang === 'ID' ? p.effect : p.effectEn}</em>`;
       el.addEventListener('click', () => {
         cards.querySelectorAll('.ccard').forEach((x) => x.classList.remove('sel'));
         el.classList.add('sel');

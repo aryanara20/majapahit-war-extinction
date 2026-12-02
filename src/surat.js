@@ -105,7 +105,7 @@ export class Surat {
       const on = el.dataset.surat === this.choice;
       el.classList.toggle('sel', on);
       const pts = el.querySelector('.pts');
-      if (pts) pts.textContent = on ? '● DISEGEL' : '';
+      if (pts) pts.textContent = on ? (this.lang === 'ID' ? '● DISEGEL' : '● SEALED') : '';
     });
     this.btn.disabled = !this.choice;
     this.btn.textContent = this.choice ? this.t('btn') : this.t('need');
